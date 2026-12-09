@@ -30,13 +30,19 @@ def start_server(port: int):
 
 
 class WindowApi:
-    """Functions the page can call (file picker)."""
+    """Functions the page can call (file and folder pickers)."""
 
     def pick_file(self):
         import webview
         dialog_type = getattr(getattr(webview, "FileDialog", None), "OPEN", None) or webview.OPEN_DIALOG
         res = webview.windows[0].create_file_dialog(
             dialog_type, file_types=("Video files (*.mp4;*.mkv;*.mov;*.webm;*.avi)", "All files (*.*)"))
+        return res[0] if res else None
+
+    def pick_folder(self):
+        import webview
+        dialog_type = getattr(getattr(webview, "FileDialog", None), "FOLDER", None) or webview.FOLDER_DIALOG
+        res = webview.windows[0].create_file_dialog(dialog_type)
         return res[0] if res else None
 
 
