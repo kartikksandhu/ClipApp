@@ -404,6 +404,28 @@ label.field-lbl{
 .corner-btn.sel{background:var(--accent-fill);border-color:transparent}
 .corner-btn.sel::after{background:#FFFFFF}
 
+/* Style presets grid */
+.style-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:7px}
+.scard{
+  display:flex;align-items:center;justify-content:flex-start;gap:9px;
+  padding:8px 10px;min-height:46px;border-radius:var(--radius-md);
+  background:var(--surface-2);border:1px solid var(--sep);text-align:left;
+}
+.scard:hover{border-color:var(--sep-strong);background:var(--surface-3)}
+.scard.sel{
+  border-color:var(--accent);background:var(--accent-tint);
+  box-shadow:inset 0 0 0 1px var(--accent);
+}
+.scard:last-child:nth-child(odd){grid-column:span 2}
+.swatch{
+  width:22px;height:22px;border-radius:6px;flex-shrink:0;
+  display:grid;place-items:center;font-weight:800;font-size:10px;letter-spacing:-.02em;
+  border:1px solid rgba(255,255,255,.14);
+}
+.scard-text{min-width:0;display:flex;flex-direction:column;gap:1px}
+.scard-name{font-size:12px;font-weight:600;color:var(--ink);line-height:1.2}
+.scard-tag{font-size:11px;color:var(--ink-3);line-height:1.2}
+
 /* Disclosure */
 details.adv > summary{
   list-style:none;cursor:pointer;user-select:none;
@@ -531,6 +553,18 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   text-align:center;font-weight:800;font-size:15px;line-height:1.15;letter-spacing:.02em;
   text-transform:uppercase;color:#FFFFFF;
   text-shadow:0 2px 6px rgba(0,0,0,.95),0 0 2px rgba(0,0,0,.95);
+}
+.pf-captions.is-pill span.cap-pill{
+  display:inline-block;padding:4px 9px;border-radius:6px;
+  background:rgba(13,14,20,.78);text-shadow:none;
+}
+.pf-captions.is-editorial{
+  font-size:13px;font-weight:700;text-transform:none;letter-spacing:0;
+  text-shadow:0 1px 4px rgba(0,0,0,.9);
+}
+.pf-captions.is-cinema{
+  font-size:13.5px;font-weight:700;text-transform:none;letter-spacing:.01em;
+  color:#FAF4E8;text-shadow:0 2px 6px rgba(0,0,0,.95);
 }
 .pf-captions .hl{color:#FFFF00}
 .pf-cta{
@@ -868,6 +902,33 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
       </div>
 
       <div class="section">
+        <h2 class="section-hd">Editing Style</h2>
+        <div class="style-grid" id="styleGrid" role="radiogroup" aria-label="Editing Style">
+          <button type="button" class="scard sel" data-style="hormozi" aria-pressed="true">
+            <span class="swatch" style="background:#FFD400;color:#141100">Aa</span>
+            <span class="scard-text"><span class="scard-name">Bold Impact</span><span class="scard-tag">Viral Gold</span></span>
+          </button>
+          <button type="button" class="scard" data-style="neon" aria-pressed="false">
+            <span class="swatch" style="background:#0D0E14;color:#00F0FF;border-color:#00F0FF">Aa</span>
+            <span class="scard-text"><span class="scard-name">Neon Pill</span><span class="scard-tag">Stream &amp; Gaming</span></span>
+          </button>
+          <button type="button" class="scard" data-style="fire" aria-pressed="false">
+            <span class="swatch" style="background:#FF3B30;color:#FFFFFF">Aa</span>
+            <span class="scard-text"><span class="scard-name">Retention Red</span><span class="scard-tag">High Energy</span></span>
+          </button>
+          <button type="button" class="scard" data-style="minimal" aria-pressed="false">
+            <span class="swatch" style="background:#1E2028;color:#38BDF8">Aa</span>
+            <span class="scard-text"><span class="scard-name">Clean Editorial</span><span class="scard-tag">Podcast &amp; Tech</span></span>
+          </button>
+          <button type="button" class="scard" data-style="cinema" aria-pressed="false">
+            <span class="swatch" style="background:#141210;color:#FFB800">Aa</span>
+            <span class="scard-text"><span class="scard-name">Cinema Warm</span><span class="scard-tag">Storytelling</span></span>
+          </button>
+        </div>
+        <input type="hidden" id="style" value="hormozi">
+      </div>
+
+      <div class="section">
         <details class="adv" open>
           <summary>
             <span>Captions &amp; Polish</span>
@@ -994,6 +1055,7 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
         </div>
 
         <div class="stage-specs" id="previewSpecs">
+          <span class="spec-pill" id="specStyle">Bold Impact</span>
           <span class="spec-pill" id="specLayout">Full Video · Blurred</span>
           <span class="spec-pill" id="specSubs">3 words / line</span>
           <span class="spec-pill" id="specTrim">Dead air trimmed</span>
@@ -1121,7 +1183,7 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
       </button>
     </div>
 
-    <div class="sheet-body">
+    <div class="sheet-body" id="settingsMain">
       <div class="sheet-group">
         <label class="field-lbl" for="outdir">Output Folder</label>
         <div class="source-row" style="margin-top:4px">
@@ -1143,9 +1205,44 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
         </div>
         <button type="button" id="btnChangeTier">Change Tier…</button>
       </div>
+
+      <div class="sheet-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Local Models &amp; Cache</div>
+          <div style="font-size:12.5px;margin-top:2px" id="storageInfo">Calculating local usage…</div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Deletes speech models, downloader cache, logs, and settings.</div>
+        </div>
+        <button type="button" id="btnAskReset" class="destructive">Delete Models &amp; Reset…</button>
+      </div>
     </div>
 
-    <div class="sheet-ft">
+    <div class="sheet-body hidden" id="settingsResetConfirm">
+      <div class="banner err">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.8 14.5 13.2H1.5L8 1.8Z"/><path d="M8 6v3.5M8 11.7h.01"/></svg>
+        <div>
+          <b>Delete all ClipApp models and settings?</b>
+          <div style="margin-top:3px">This removes Whisper speech models, downloaded tools, logs, and settings from <span class="mono" id="resetPath"></span>. Your exported clips in the Output Folder will not be deleted.</div>
+        </div>
+      </div>
+
+      <label class="toggle-row" style="padding:10px 12px;border:1px solid var(--sep);border-radius:var(--radius-md);background:var(--surface-2)">
+        <span class="toggle-text">
+          <span>Also remove ClipApp's Ollama AI models</span>
+          <small>Removes Qwen 3.5 (2B / 4B / 9B) if installed in Ollama</small>
+        </span>
+        <span class="switch">
+          <input type="checkbox" id="chkResetOllama" checked>
+          <span class="switch-track"></span>
+        </span>
+      </label>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px">
+        <button type="button" id="btnCancelReset">Cancel</button>
+        <button type="button" id="btnConfirmReset" class="destructive" style="background:var(--bad);color:#FFFFFF;border-color:transparent">Delete Everything</button>
+      </div>
+    </div>
+
+    <div class="sheet-ft" id="settingsFooter">
       <span class="subtle num" id="ver" style="font-size:12px">ClipApp</span>
       <button type="button" id="btnBack" class="primary">Done</button>
     </div>
@@ -1211,8 +1308,19 @@ function view(name) {
   $('hdrContext').textContent = name === 'setup' ? 'Initial Setup' : (activeJob && activeJob.title ? activeJob.title : 'Studio');
 }
 
+const STYLE_META = {
+  hormozi: { label: 'Bold Impact', hookBg: '#FFD400', hookFg: '#141100', active: '#FFFF00', bar: '#FFD400', upper: true, cls: '', filter: 'contrast(1.05) saturate(1.1)' },
+  neon:    { label: 'Neon Pill', hookBg: '#00F0FF', hookFg: '#061418', active: '#00F0FF', bar: '#00F0FF', upper: true, cls: 'is-pill', filter: 'contrast(1.06) saturate(1.16)' },
+  fire:    { label: 'Retention Red', hookBg: '#FF3B30', hookFg: '#FFFFFF', active: '#32D74B', bar: '#FF3B30', upper: true, cls: '', filter: 'contrast(1.08) saturate(1.18)' },
+  minimal: { label: 'Clean Editorial', hookBg: 'rgba(24,26,32,.86)', hookFg: '#FFFFFF', active: '#38BDF8', bar: '#38BDF8', upper: false, cls: 'is-editorial', filter: 'contrast(1.03) saturate(1.06)' },
+  cinema:  { label: 'Cinema Warm', hookBg: 'rgba(10,10,13,.88)', hookFg: '#FFFFFF', active: '#FFB800', bar: '#FFB800', upper: false, cls: 'is-cinema', filter: 'contrast(1.1) saturate(0.9) brightness(0.97)' },
+};
+
 function openSettings(on = true) {
   settingsOpen = on;
+  show('settingsMain', true);
+  show('settingsFooter', true);
+  show('settingsResetConfirm', false);
   show('settingsModal', on);
   if (on) $('outdir').focus();
   else if (curView === 'home') $('btnSettings').focus();
@@ -1298,6 +1406,8 @@ function updateSourceChip() {
 
 function updatePreview() {
   const layout = $('layout').value;
+  const styleKey = $('style').value;
+  const st = STYLE_META[styleKey] || STYLE_META.hormozi;
   const bg = $('bg').value;
   const subs = $('subs').checked;
   const bar = $('bar').checked;
@@ -1314,22 +1424,33 @@ function updatePreview() {
   show('pfBg', layout === 'fit');
   $('pfBg').className = 'pf-bg ' + (bg === 'black' ? 'is-black' : 'is-blur');
 
+  $('pfFit').style.filter = st.filter;
+  $('pfStack').style.filter = st.filter;
+  $('pfCenter').style.filter = st.filter;
+
   $('pfCenter').style.setProperty('--pan', cx + '%');
   $('cxReadout').textContent = `${cx}% (${cx < 35 ? 'Left' : cx > 65 ? 'Right' : 'Center'})`;
   $('pfCamBadge').textContent = `${cam} · ${camW}%`;
 
   show('pfProgress', bar);
+  $('pfProgress').style.background = st.bar;
 
   const hook = $('pfHook');
   const cap = $('pfCaptions');
   hook.style.top = layout === 'fit' ? '25%' : layout === 'stack' ? '33.3%' : '15.6%';
+  hook.style.background = st.hookBg;
+  hook.style.color = st.hookFg;
+  hook.textContent = st.upper ? 'NEVER SHIP ON FRIDAY' : 'Never ship on Friday';
+
   cap.style.top = layout === 'fit' ? '73%' : '78%';
+  cap.className = 'pf-captions' + (st.cls ? ' ' + st.cls : '');
 
   show('pfCaptions', subs);
   show('wordsLineWrap', subs);
-  const sampleWords = ['THE', 'THING', 'NOBODY', 'TELLS', 'YOU'];
+  const sampleWords = st.upper ? ['THE', 'THING', 'NOBODY', 'TELLS', 'YOU'] : ['The', 'thing', 'nobody', 'tells', 'you'];
   const shown = sampleWords.slice(0, Math.min(Math.max(wpl, 1), 5));
-  cap.innerHTML = shown.map((w, i) => i === 0 ? `<span class="hl">${w}</span>` : w).join(' ');
+  const inner = shown.map((w, i) => i === 0 ? `<span class="hl" style="color:${st.active}">${w}</span>` : w).join(' ');
+  cap.innerHTML = st.cls === 'is-pill' ? `<span class="cap-pill">${inner}</span>` : inner;
 
   if (cta) {
     $('pfCta').textContent = cta;
@@ -1338,12 +1459,23 @@ function updatePreview() {
     show('pfCta', false);
   }
 
+  $('specStyle').textContent = st.label;
   $('specLayout').textContent =
     layout === 'fit' ? `Full Video · ${bg === 'blur' ? 'Blurred' : 'Black'}`
     : layout === 'stack' ? `Facecam (${cam}) + Main`
     : `Center Crop (${cx}%)`;
   $('specSubs').textContent = subs ? `${wpl} words / line` : 'No captions';
   $('specTrim').textContent = trim ? 'Dead air trimmed' : 'Original pacing';
+}
+
+function setStyle(val) {
+  $('style').value = val;
+  document.querySelectorAll('#styleGrid .scard').forEach(c => {
+    const on = c.dataset.style === val;
+    c.classList.toggle('sel', on);
+    c.setAttribute('aria-pressed', String(on));
+  });
+  updatePreview();
 }
 
 function setLayout(val) {
@@ -1465,6 +1597,7 @@ async function startJob() {
   const body = {
     source,
     layout: $('layout').value,
+    style: $('style').value,
     bg: $('bg').value,
     clips: +$('clips').value,
     min_len: minLen,
@@ -1614,7 +1747,11 @@ async function boot() {
   $('curTierSpec').textContent = tierObj ? tierObj.description : '';
   $('hdrTier').textContent = tierObj ? tierObj.label : SYS.tier;
   $('outdir').value = SYS.output_dir;
+  const mb = SYS.storage_mb || 0;
+  $('storageInfo').textContent = mb >= 1000 ? `${(mb / 1000).toFixed(2)} GB used locally` : `${mb} MB used locally`;
+  $('resetPath').textContent = SYS.app_dir || '%LOCALAPPDATA%\\ClipApp';
   $('ver').textContent = 'ClipApp ' + SYS.version;
+  setStyle($('style').value);
   setLayout($('layout').value);
   updateSourceChip();
   view('home');
@@ -1680,6 +1817,7 @@ dropZone.addEventListener('drop', e => {
 });
 
 document.querySelectorAll('#layoutGrid .lcard').forEach(c => c.onclick = () => setLayout(c.dataset.layout));
+document.querySelectorAll('#styleGrid .scard').forEach(c => c.onclick = () => setStyle(c.dataset.style));
 document.querySelectorAll('#bgSeg button').forEach(b => b.onclick = () => setBg(b.dataset.bg));
 document.querySelectorAll('#cornerGrid .corner-btn').forEach(b => b.onclick = () => setCam(b.dataset.cam));
 document.querySelectorAll('#wordsSeg button').forEach(b => b.onclick = () => setWordsPerLine(b.dataset.w));
@@ -1752,6 +1890,38 @@ $('btnChangeTier').onclick = () => {
   show('setupProgress', false);
   renderSetup();
   view('setup');
+};
+
+$('btnAskReset').onclick = () => {
+  show('settingsMain', false);
+  show('settingsFooter', false);
+  show('settingsResetConfirm', true);
+  $('btnCancelReset').focus();
+};
+$('btnCancelReset').onclick = () => {
+  show('settingsResetConfirm', false);
+  show('settingsMain', true);
+  show('settingsFooter', true);
+  $('btnAskReset').focus();
+};
+$('btnConfirmReset').onclick = async () => {
+  $('btnConfirmReset').disabled = true;
+  $('btnConfirmReset').textContent = 'Deleting…';
+  try {
+    await api('/api/reset', { remove_ollama_models: $('chkResetOllama').checked });
+    chosenTier = null;
+    $('btnInstall').disabled = false;
+    $('btnInstall').textContent = 'Install and Continue';
+    show('setupProgress', false);
+    openSettings(false);
+    await boot();
+    notify('All local models, cache, and settings deleted.', 'ok');
+  } catch (e) {
+    notify(e.message, 'err');
+  } finally {
+    $('btnConfirmReset').disabled = false;
+    $('btnConfirmReset').textContent = 'Delete Everything';
+  }
 };
 
 /* Keyboard Shortcuts */

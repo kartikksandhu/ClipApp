@@ -11,12 +11,51 @@ function Run($label, [scriptblock]$cmd) {
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $label (exit code $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
 }
 
-$py = (Get-Command python -ErrorAction SilentlyContinue).Source
-if ($py) {
-    Run "Create virtual environment" { & $py -m venv .venv }
+$pyExe = $null
+$pyArgs = @()
+
+# Prefer actions/setup-python location in CI, then py launcher for supported 3.11-3.14 versions (onnxruntime lacks 3.15 wheels).
+if ($env:pythonLocation -and (Test-Path (Join-Path $env:pythonLocation "python.exe"))) {
+    $pyExe = Join-Path $env:pythonLocation "python.exe"
 } else {
-    Run "Create virtual environment" { py -m venv .venv }
+    $pyLauncher = (Get-Command py -ErrorAction SilentlyContinue).Source
+    if ($pyLauncher) {
+        foreach ($ver in @("-3.12", "-3.11", "-3.13", "-3.14")) {
+            & $pyLauncher $ver -c "import sys" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+                $pyExe = $pyLauncher
+                $pyArgs = @($ver)
+                break
+            }
+        }
+    }
+    if (-not $pyExe) {
+        $cmdPy = (Get-Command python -ErrorAction SilentlyContinue).Source
+        if ($cmdPy) { $pyExe = $cmdPy }
+    }
 }
+
+if (-not $pyExe) {
+    Write-Host "FAILED: Python 3.11-3.14 was not found on PATH." -ForegroundColor Red
+    exit 1
+}
+
+$pyVer = (& $pyExe @pyArgs -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')" 2>$null).Trim()
+Write-Host "Using Python $pyVer ($pyExe $($pyArgs -join ' '))" -ForegroundColor Gray
+if ([version]$pyVer -ge [version]"3.15" -or [version]$pyVer -lt [version]"3.10") {
+    Write-Host "FAILED: Python $pyVer is not supported (dependencies like onnxruntime require Python 3.10-3.14)." -ForegroundColor Red
+    exit 1
+}
+
+if (Test-Path ".venv\Scripts\python.exe") {
+    $venvVer = (& .\.venv\Scripts\python.exe -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')" 2>$null).Trim()
+    if ($venvVer -ne $pyVer) {
+        Write-Host "Removing existing .venv (Python $venvVer != $pyVer)..." -ForegroundColor Yellow
+        Remove-Item -Recurse -Force .venv
+    }
+}
+
+Run "Create virtual environment" { & $pyExe @pyArgs -m venv .venv }
 Run "Upgrade pip"                { .\.venv\Scripts\python -m pip install --upgrade pip }
 Run "Install dependencies"       { .\.venv\Scripts\python -m pip install -r requirements-dev.txt }
 Run "Download ffmpeg and yt-dlp" { powershell -ExecutionPolicy Bypass -File "$PSScriptRoot\fetch_tools.ps1" }

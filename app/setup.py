@@ -20,6 +20,14 @@ class SetupState:
         return {"running": self.running, "done": self.done, "progress": round(self.progress, 4),
                 "message": self.message, "error": self.error}
 
+    def reset(self):
+        with self._lock:
+            self.running = False
+            self.done = False
+            self.progress = 0.0
+            self.message = ""
+            self.error = ""
+
     def start(self, tier_key: str) -> bool:
         with self._lock:
             if self.running:

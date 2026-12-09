@@ -13,8 +13,115 @@ def ts(t):
     return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
 
 
-def clean(w):
-    w = w.strip().upper().replace("{", "").replace("}", "").replace("\\", "")
+STYLES = {
+    "hormozi": {
+        "label": "Bold Impact",
+        "tag": "Viral Gold",
+        "font_size": 86,
+        "sub_primary": "&H00FFFFFF",
+        "sub_active": "&H0000FFFF",
+        "sub_outline_c": "&H00000000",
+        "sub_back": "&H80000000",
+        "sub_border": 1,
+        "sub_outline": 9,
+        "sub_shadow": 3,
+        "uppercase": True,
+        "hook_primary": "&H00000000",
+        "hook_outline_c": "&H0000D4FF",
+        "hook_border": 3,
+        "hook_outline": 20,
+        "bar_color": "0xFFD400",
+        "vf": "eq=contrast=1.05:saturation=1.10",
+        "word_pop": False,
+    },
+    "neon": {
+        "label": "Neon Pill",
+        "tag": "Stream & Gaming",
+        "font_size": 80,
+        "sub_primary": "&H00FFFFFF",
+        "sub_active": "&H00FFF000",
+        "sub_outline_c": "&HAA0D0E14",
+        "sub_back": "&H00000000",
+        "sub_border": 3,
+        "sub_outline": 16,
+        "sub_shadow": 0,
+        "uppercase": True,
+        "hook_primary": "&H00000000",
+        "hook_outline_c": "&H00FFF000",
+        "hook_border": 3,
+        "hook_outline": 20,
+        "bar_color": "0x00F0FF",
+        "vf": "eq=contrast=1.06:saturation=1.16",
+        "word_pop": True,
+    },
+    "fire": {
+        "label": "Retention Red",
+        "tag": "High Energy",
+        "font_size": 88,
+        "sub_primary": "&H00FFFFFF",
+        "sub_active": "&H004BD732",
+        "sub_outline_c": "&H00000000",
+        "sub_back": "&H90000000",
+        "sub_border": 1,
+        "sub_outline": 10,
+        "sub_shadow": 4,
+        "uppercase": True,
+        "hook_primary": "&H00FFFFFF",
+        "hook_outline_c": "&H00303BFF",
+        "hook_border": 3,
+        "hook_outline": 20,
+        "bar_color": "0xFF3B30",
+        "vf": "eq=contrast=1.08:saturation=1.18",
+        "word_pop": True,
+    },
+    "minimal": {
+        "label": "Clean Editorial",
+        "tag": "Podcast & Tech",
+        "font_size": 72,
+        "sub_primary": "&H00F8F8FA",
+        "sub_active": "&H00F8BD38",
+        "sub_outline_c": "&H00121216",
+        "sub_back": "&H70000000",
+        "sub_border": 1,
+        "sub_outline": 5,
+        "sub_shadow": 2,
+        "uppercase": False,
+        "hook_primary": "&H00FFFFFF",
+        "hook_outline_c": "&HCC181A20",
+        "hook_border": 3,
+        "hook_outline": 18,
+        "bar_color": "0x38BDF8",
+        "vf": "eq=contrast=1.03:saturation=1.06",
+        "word_pop": False,
+    },
+    "cinema": {
+        "label": "Cinema Warm",
+        "tag": "Storytelling",
+        "font_size": 74,
+        "sub_primary": "&H00E8F4FA",
+        "sub_active": "&H0000B8FF",
+        "sub_outline_c": "&H0008080A",
+        "sub_back": "&H90000000",
+        "sub_border": 1,
+        "sub_outline": 6,
+        "sub_shadow": 3,
+        "uppercase": False,
+        "hook_primary": "&H00FFFFFF",
+        "hook_outline_c": "&HCC0A0A0D",
+        "hook_border": 3,
+        "hook_outline": 18,
+        "bar_color": "0xFFB800",
+        "vf": "eq=contrast=1.10:saturation=0.90:brightness=-0.02",
+        "word_pop": False,
+    },
+}
+
+
+def clean(w, uppercase=True):
+    w = w.strip()
+    if uppercase:
+        w = w.upper()
+    w = w.replace("{", "").replace("}", "").replace("\\", "")
     return w.replace(",", "").replace(".", "").replace(";", "").replace(":", "")
 
 
@@ -32,8 +139,9 @@ def make_groups(words, n):
     return groups
 
 
-def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0):
-    head = """[Script Info]
+def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi"):
+    st = STYLES.get(style, STYLES["hormozi"])
+    head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
 PlayResY: 1920
@@ -41,9 +149,9 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,Montserrat,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,9,3,5,40,40,0,1
-Style: Hook,Montserrat,58,&H00000000,&H00000000,&H0000D4FF,&H00000000,-1,0,0,0,100,100,0,0,3,20,0,5,90,90,0,1
-Style: Cta,Montserrat,54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,2,5,60,60,0,1
+Style: Sub,Montserrat,{st['font_size']},{st['sub_primary']},{st['sub_primary']},{st['sub_outline_c']},{st['sub_back']},-1,0,0,0,100,100,1,0,{st['sub_border']},{st['sub_outline']},{st['sub_shadow']},5,40,40,0,1
+Style: Hook,Montserrat,56,{st['hook_primary']},{st['hook_primary']},{st['hook_outline_c']},&H00000000,-1,0,0,0,100,100,0,0,{st['hook_border']},{st['hook_outline']},0,5,90,90,0,1
+Style: Cta,Montserrat,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,2,5,60,60,0,1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -51,7 +159,9 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     lines = []
     if hook:
         h = hook.replace("{", "").replace("}", "").replace("\\", "")
-        h = h.replace("\r", " ").replace("\n", " ").strip().upper()
+        h = h.replace("\r", " ").replace("\n", " ").strip()
+        if st["uppercase"]:
+            h = h.upper()
         lines.append(
             f"Dialogue: 1,{ts(0.15)},{ts(3.2)},Hook,,0,0,0,,"
             f"{{\\an5\\pos(540,{hook_y})\\fad(200,300)\\fscx90\\fscy90\\t(0,200,\\fscx100\\fscy100)}}{h}"
@@ -63,13 +173,16 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             end = max(end, start + 0.08)
             parts = []
             for j, x in enumerate(group):
-                txt = clean(x["word"])
+                txt = clean(x["word"], uppercase=st["uppercase"])
                 if not txt:
                     continue
-                parts.append("{\\c&H00FFFF&}" + txt + "{\\c&HFFFFFF&}" if j == i else txt)
+                parts.append(f"{{\\c{st['sub_active']}&}}" + txt + f"{{\\c{st['sub_primary']}&}}" if j == i else txt)
             if not parts:
                 continue
-            pop = "\\fscx85\\fscy85\\t(0,90,\\fscx100\\fscy100)" if i == 0 else ""
+            if st["word_pop"]:
+                pop = "\\fscx108\\fscy108\\t(0,85,\\fscx100\\fscy100)"
+            else:
+                pop = "\\fscx85\\fscy85\\t(0,90,\\fscx100\\fscy100)" if i == 0 else ""
             lines.append(
                 f"Dialogue: 0,{ts(start)},{ts(end)},Sub,,0,0,0,,{{\\an5\\pos(540,{sub_y}){pop}}}"
                 + " ".join(parts)
@@ -195,17 +308,20 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     if len(ivs) > 1:
         rel = [{"word": w["word"], "start": remap(w["start"], ivs), "end": remap(w["end"], ivs)} for w in rel]
 
+    style_key = opts.get("style", "hormozi")
+    st = STYLES.get(style_key, STYLES["hormozi"])
     layout, hook_y = build_layout(opts)
     sub_y = int(opts.get("sub_y") or (1400 if opts.get("layout", "fit") == "fit" else 1500))
     ass = Path(work) / (Path(out).stem + ".ass")
     ass.write_text(make_ass(rel if opts.get("subs", True) else [], sub_y, hook, hook_y,
-                            opts.get("words_per_line", 3), opts.get("cta", ""), dur_out), encoding="utf-8")
+                            opts.get("words_per_line", 3), opts.get("cta", ""), dur_out, style=style_key), encoding="utf-8")
 
     fade_out = max(dur_out - 0.3, 0)
     sub = f"subtitles='{ff_path(ass)}':fontsdir='{ff_path(tools.fonts_dir())}'"
-    post = f"setsar=1,{sub},fade=t=in:d=0.3,fade=t=out:st={fade_out:.2f}:d=0.3"
+    vf = f",{st['vf']}" if st.get("vf") else ""
+    post = f"setsar=1{vf},{sub},fade=t=in:d=0.3,fade=t=out:st={fade_out:.2f}:d=0.3"
     if opts.get("bar", True):
-        tail = (f"[s]{post}[v0];color=c=0xFFD400:s=1080x12[bar];"
+        tail = (f"[s]{post}[v0];color=c={st['bar_color']}:s=1080x12[bar];"
                 f"[v0][bar]overlay=x='-w+w*t/{dur_out:.2f}':y=0:shortest=1[v]")
     else:
         tail = f"[s]{post}[v]"

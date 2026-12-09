@@ -187,3 +187,14 @@ def test_render_video_without_audio(tmp_path):
     out = tmp_path / "o.mp4"
     render.render_clip(str(src), str(out), 2, 14, [], "Hi", {"layout": "stack", "subs": False}, hardware.TIERS["lite"], tmp_path)
     assert probe(out) == "1080,1920" and not render.has_audio(str(out))
+
+
+def test_render_editing_styles(sample_video, tmp_path):
+    words = [{"word": w, "start": 10 + i * .4, "end": 10.3 + i * .4} for i, w in enumerate("hello there this is a test".split())]
+    minimal_ass = render.make_ass(words, 1400, "Mixed Case Hook", 480, 3, style="minimal")
+    assert "Mixed Case Hook" in minimal_ass and "hello" in minimal_ass
+    for st_key in ("neon", "fire", "minimal", "cinema"):
+        out = tmp_path / f"style_{st_key}.mp4"
+        render.render_clip(str(sample_video), str(out), 10, 16, words, "Hook title",
+                           {"layout": "fit", "style": st_key, "bar": True, "subs": True}, hardware.TIERS["lite"], tmp_path)
+        assert probe(out) == "1080,1920", st_key

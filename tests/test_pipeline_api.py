@@ -79,9 +79,10 @@ def test_api_flow(monkeypatch, sample_video):
     assert c.get("/api/system").json()["ready"] is True
 
     assert c.post("/api/jobs", json={"source": "https://youtu.be/x", "layout": "weird"}).status_code == 400
+    assert c.post("/api/jobs", json={"source": "https://youtu.be/x", "style": "nope"}).status_code == 400
     assert c.post("/api/jobs", json={"source": "https://youtu.be/x", "min_len": 50, "max_len": 30}).status_code == 400
     r = c.post("/api/jobs", json={"source": str(sample_video), "clips": 1, "min_len": 20, "max_len": 40,
-                                  "focus": "tips", "glossary": "Ollama", "cta": "Follow for more", "trim_silence": True})
+                                  "style": "neon", "focus": "tips", "glossary": "Ollama", "cta": "Follow for more", "trim_silence": True})
     assert r.status_code == 200
     jid = r.json()["id"]
     for _ in range(300):
@@ -95,6 +96,13 @@ def test_api_flow(monkeypatch, sample_video):
     assert c.get("/files/../settings.json").status_code in (404, 400)
     assert c.get("/files/%2e%2e/settings.json").status_code == 404
     assert c.get("/").status_code == 200 and "ClipApp" in c.get("/").text
+
+    # Reset deletes local models/settings and resets ready state
+    from app import ollama_mgr
+    monkeypatch.setattr(ollama_mgr, "delete_model", lambda tag: True)
+    res = c.post("/api/reset", json={"remove_ollama_models": True})
+    assert res.status_code == 200 and res.json()["ok"] is True
+    assert c.get("/api/system").json()["ready"] is False
 
 
 def test_bad_inputs_give_friendly_errors(sample_video):

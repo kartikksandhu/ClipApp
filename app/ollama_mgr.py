@@ -176,3 +176,23 @@ def unload(model: str):
         requests.post(f"{HOST}/api/generate", json={"model": model, "keep_alive": 0}, timeout=10)
     except Exception:
         pass
+
+
+def delete_model(tag: str) -> bool:
+    """Remove a pulled Ollama model if present, without installing or starting Ollama unnecessarily."""
+    if not tag:
+        return False
+    if is_running():
+        try:
+            r = requests.delete(f"{HOST}/api/delete", json={"model": tag}, timeout=20)
+            return r.status_code in (200, 204)
+        except Exception:
+            return False
+    exe = find_ollama()
+    if not exe:
+        return False
+    try:
+        r = subprocess.run([exe, "rm", tag], capture_output=True, text=True, timeout=30, **popen_kwargs())
+        return r.returncode == 0
+    except Exception:
+        return False

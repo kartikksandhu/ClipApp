@@ -1,5 +1,6 @@
 """Local web server: JSON API + the user interface (shown inside the app window)."""
 import os
+import shutil
 import subprocess
 import sys
 import webbrowser
@@ -10,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import config, hardware, models, pipeline, setup, tools
+from . import config, hardware, models, ollama_mgr, pipeline, render, setup, tools
 from .jobs import JobManager
 
 app = FastAPI(title="ClipApp")
@@ -21,6 +22,7 @@ UI_DIR = tools.bundle_dir() / "app" / "ui"
 class JobIn(BaseModel):
     source: str = Field(min_length=3, max_length=2000)
     layout: str = "fit"                      # fit | stack | center
+    style: str = "hormozi"                   # hormozi | neon | fire | minimal | cinema
     bg: str = "blur"                         # blur | black (fit layout)
     clips: int = Field(3, ge=1, le=10)
     min_len: int = Field(20, ge=8, le=90)
@@ -46,9 +48,26 @@ class SettingsIn(BaseModel):
     output_dir: Optional[str] = None
 
 
+class ResetIn(BaseModel):
+    remove_ollama_models: bool = True
+
+
 @app.get("/")
 def index():
     return FileResponse(UI_DIR / "index.html")
+
+
+def _app_storage_mb() -> float:
+    total = 0
+    if not config.APP_DIR.exists():
+        return 0.0
+    for root, _, files in os.walk(config.APP_DIR):
+        for fn in files:
+            try:
+                total += (Path(root) / fn).stat().st_size
+            except OSError:
+                pass
+    return round(total / (1024 * 1024), 1)
 
 
 @app.get("/api/system")
@@ -58,6 +77,7 @@ def system():
     tier = s.get("tier")
     ready = bool(s.get("setup_done") and tier in hardware.TIERS and models.is_ready(hardware.TIERS[tier].whisper))
     info.update(ready=ready, tier=tier, output_dir=s["output_dir"], version=config.VERSION,
+                storage_mb=_app_storage_mb(), app_dir=str(config.APP_DIR),
                 setup=setup.STATE.snapshot())
     return info
 
@@ -89,12 +109,43 @@ def save_settings(body: SettingsIn):
     return config.save_settings(updates)
 
 
+@app.post("/api/reset")
+def reset_app_data(body: ResetIn):
+    if setup.STATE.running or any(j.status in ("queued", "running") for j in manager.list()):
+        raise HTTPException(409, "Wait for setup or cancel the active clip job before deleting app data.")
+
+    removed_ollama = []
+    if body.remove_ollama_models:
+        for tag in sorted({t.llm for t in hardware.TIERS.values() if t.llm}):
+            if ollama_mgr.delete_model(tag):
+                removed_ollama.append(tag)
+
+    for folder in (config.WHISPER_DIR, config.MODELS_DIR, config.BIN_DIR, config.WORK_DIR):
+        shutil.rmtree(folder, ignore_errors=True)
+    if config.LOG_DIR.exists():
+        for p in config.LOG_DIR.iterdir():
+            try:
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+                else:
+                    p.unlink(missing_ok=True)
+            except OSError:
+                pass
+    try:
+        config.SETTINGS_FILE.unlink(missing_ok=True)
+    except OSError:
+        pass
+    setup.STATE.reset()
+    return {"ok": True, "removed_ollama": removed_ollama}
+
+
 @app.post("/api/jobs")
 def create_job(body: JobIn):
     s = config.load_settings()
     if not s.get("setup_done"):
         raise HTTPException(409, "Finish the setup first")
-    if body.cam not in ("tl", "tr", "bl", "br") or body.layout not in ("fit", "stack", "center") or body.bg not in ("blur", "black"):
+    if (body.cam not in ("tl", "tr", "bl", "br") or body.layout not in ("fit", "stack", "center")
+            or body.bg not in ("blur", "black") or body.style not in render.STYLES):
         raise HTTPException(400, "Invalid option")
     if body.max_len <= body.min_len:
         raise HTTPException(400, "Maximum length must be longer than the minimum")
