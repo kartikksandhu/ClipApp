@@ -98,21 +98,29 @@ def media_duration(src: Path) -> float:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
 
 
+_cuda_failed = False
+
+
 def _load_whisper(model_dir: Path, hw, job):
+    global _cuda_failed
     import numpy as np
     from faster_whisper import WhisperModel
 
     threads = min(max(1, (hw.cpu_cores or 2) - 1), 8)
-    try:
-        import ctranslate2
-        if ctranslate2.get_cuda_device_count() > 0:
-            m = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
-            segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
-            list(segs)
-            job.log("Speech model running on GPU (CUDA)")
-            return m
-    except Exception:
-        pass
+    if not _cuda_failed:
+        m = None
+        try:
+            import ctranslate2
+            if ctranslate2.get_cuda_device_count() > 0:
+                m = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
+                segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
+                list(segs)
+                job.log("Speech model running on GPU (CUDA)")
+                return m
+        except Exception:
+            _cuda_failed = True
+            m = None
+            gc.collect()
     job.log(f"Speech model running on CPU ({threads} threads)")
     return WhisperModel(str(model_dir), device="cpu", compute_type="int8", cpu_threads=threads)
 
