@@ -112,6 +112,80 @@ def main():
         sys.exit(1)
 
 
+def _has_webview2() -> bool:
+    if sys.platform != "win32":
+        return True
+    import winreg
+    guid = "{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+    checks = [
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{guid}"),
+        (winreg.HKEY_LOCAL_MACHINE, rf"SOFTWARE\Microsoft\EdgeUpdate\Clients\{guid}"),
+        (winreg.HKEY_CURRENT_USER, rf"Software\Microsoft\EdgeUpdate\Clients\{guid}"),
+    ]
+    for root, subkey in checks:
+        try:
+            with winreg.OpenKey(root, subkey) as k:
+                ver, _ = winreg.QueryValueEx(k, "pv")
+                if ver and ver != "0.0.0.0":
+                    return True
+        except OSError:
+            pass
+    return False
+
+
+def _ensure_webview2() -> bool:
+    """Install Microsoft Edge WebView2 Runtime silently on Windows if missing."""
+    if sys.platform != "win32" or _has_webview2():
+        return True
+    import subprocess
+    import tempfile
+    from pathlib import Path
+    import requests
+    tmp = Path(tempfile.gettempdir()) / "MicrosoftEdgeWebView2Setup.exe"
+    try:
+        print("[ClipApp] WebView2 Runtime missing, downloading installer...", file=sys.stderr)
+        with requests.get("https://go.microsoft.com/fwlink/p/?LinkId=2124703", stream=True, timeout=(10, 60)) as r:
+            r.raise_for_status()
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(chunk_size=1024 * 256):
+                    if chunk:
+                        f.write(chunk)
+        subprocess.run([str(tmp), "/silent", "/install"], check=False, timeout=300, creationflags=0x08000000)
+        return _has_webview2()
+    except Exception as exc:
+        print(f"[ClipApp] WebView2 auto-install failed: {exc!r}", file=sys.stderr)
+        return False
+    finally:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _open_app_window(url: str) -> None:
+    """Fallback if pywebview fails: open in Edge/Chrome app mode (standalone window), else default browser."""
+    import shutil
+    import subprocess
+    if sys.platform == "win32":
+        candidates = [
+            shutil.which("msedge"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Microsoft\Edge\Application\msedge.exe"),
+            os.path.expandvars(r"%ProgramFiles%\Microsoft\Edge\Application\msedge.exe"),
+            shutil.which("chrome"),
+            os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),
+            os.path.expandvars(r"%LocalAppData%\Google\Chrome\Application\chrome.exe"),
+        ]
+        for exe in candidates:
+            if exe and os.path.exists(exe):
+                try:
+                    subprocess.Popen([exe, f"--app={url}", "--window-size=1100,800"])
+                    return
+                except Exception:
+                    pass
+    webbrowser.open(url)
+
+
 def _main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cli", help="run once on this link/file without the window")
@@ -130,13 +204,14 @@ def _main():
     url = f"http://127.0.0.1:{port}/"
     if not args.browser:
         try:
+            _ensure_webview2()
             import webview
             webview.create_window("ClipApp", url, width=1100, height=800, min_size=(820, 600), js_api=WindowApi())
             webview.start()
             return
-        except Exception:
-            pass  # fall back to the browser
-    webbrowser.open(url)
+        except Exception as exc:
+            print(f"[ClipApp] pywebview failed, falling back to app window: {exc!r}", file=sys.stderr)
+    _open_app_window(url)
     print(f"ClipApp is running at {url}  (press Ctrl+C to quit)")
     try:
         while True:

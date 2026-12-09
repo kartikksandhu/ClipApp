@@ -45,13 +45,11 @@ begin
 end;
 
 function IsWebView2Installed(): Boolean;
-const
-  Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 begin
   Result :=
-    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\' + Guid) or
-    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\' + Guid) or
-    HasWebView2Key(HKEY_CURRENT_USER, 'Software\Microsoft\EdgeUpdate\Clients\' + Guid);
+    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') or
+    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}') or
+    HasWebView2Key(HKEY_CURRENT_USER, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
