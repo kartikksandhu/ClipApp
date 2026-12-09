@@ -35,3 +35,45 @@ Filename: "{app}\ClipApp.exe"; Description: "Start ClipApp"; Flags: nowait posti
 [UninstallDelete]
 ; user data (models, settings) lives in %LOCALAPPDATA%\ClipApp and is kept on purpose
 Type: filesandordirs; Name: "{app}"
+
+[Code]
+function HasWebView2Key(RootKey: Integer; const SubKey: String): Boolean;
+var
+  Ver: String;
+begin
+  Result := RegQueryStringValue(RootKey, SubKey, 'pv', Ver) and (Ver <> '') and (Ver <> '0.0.0.0');
+end;
+
+function IsWebView2Installed(): Boolean;
+const
+  Guid = '{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+begin
+  Result :=
+    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\' + Guid) or
+    HasWebView2Key(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\EdgeUpdate\Clients\' + Guid) or
+    HasWebView2Key(HKEY_CURRENT_USER, 'Software\Microsoft\EdgeUpdate\Clients\' + Guid);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SetupPath: String;
+  ResultCode: Integer;
+begin
+  if (CurStep = ssPostInstall) and (not IsWebView2Installed()) then
+  begin
+    WizardForm.StatusLabel.Caption := 'Installing Microsoft Edge WebView2 Runtime...';
+    SetupPath := ExpandConstant('{tmp}\MicrosoftEdgeWebView2Setup.exe');
+    try
+      DownloadTemporaryFile('https://go.microsoft.com/fwlink/p/?LinkId=2124703', 'MicrosoftEdgeWebView2Setup.exe', '', nil);
+      if FileExists(SetupPath) then
+      begin
+        if not Exec(SetupPath, '/silent /install', '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then
+          Log('WebView2 installer failed to launch: ' + IntToStr(ResultCode))
+        else
+          Log('WebView2 installer finished with code: ' + IntToStr(ResultCode));
+      end;
+    except
+      Log('WebView2 download failed (offline or blocked); ClipApp will use fallback window if needed.');
+    end;
+  end;
+end;
