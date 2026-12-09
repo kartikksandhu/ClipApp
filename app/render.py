@@ -1,0 +1,244 @@
+"""Turn a time range of the source video into a finished vertical clip (ffmpeg + ASS subtitles)."""
+import os
+from pathlib import Path
+
+from . import tools
+
+LEAD_IN = 0.25   # seconds added before the chosen start (avoids cutting the first word)
+TAIL = 0.45      # seconds added after the chosen end (avoids cutting the last word)
+
+
+def ts(t):
+    t = max(t, 0)
+    return f"{int(t // 3600)}:{int(t % 3600 // 60):02d}:{t % 60:05.2f}"
+
+
+def clean(w):
+    w = w.strip().upper().replace("{", "").replace("}", "").replace("\\", "")
+    return w.replace(",", "").replace(".", "").replace(";", "").replace(":", "")
+
+
+def make_groups(words, n):
+    """Group words into caption lines; also break at sentence ends."""
+    n = max(int(n), 1)
+    groups, cur = [], []
+    for w in words:
+        cur.append(w)
+        if len(cur) >= n or w["word"].strip()[-1:] in ".?!":
+            groups.append(cur)
+            cur = []
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0):
+    head = """[Script Info]
+ScriptType: v4.00+
+PlayResX: 1080
+PlayResY: 1920
+WrapStyle: 0
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Sub,Montserrat,84,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,9,3,5,40,40,0,1
+Style: Hook,Montserrat,58,&H00000000,&H00000000,&H0000D4FF,&H00000000,-1,0,0,0,100,100,0,0,3,20,0,5,90,90,0,1
+Style: Cta,Montserrat,54,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,2,5,60,60,0,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+"""
+    lines = []
+    if hook:
+        h = hook.replace("{", "").replace("}", "").replace("\\", "")
+        h = h.replace("\r", " ").replace("\n", " ").strip().upper()
+        lines.append(
+            f"Dialogue: 1,{ts(0.15)},{ts(3.2)},Hook,,0,0,0,,"
+            f"{{\\an5\\pos(540,{hook_y})\\fad(200,300)\\fscx90\\fscy90\\t(0,200,\\fscx100\\fscy100)}}{h}"
+        )
+    for group in make_groups(words, n):
+        for i, w in enumerate(group):
+            start = w["start"]
+            end = group[i + 1]["start"] if i + 1 < len(group) else w["end"]
+            end = max(end, start + 0.08)
+            parts = []
+            for j, x in enumerate(group):
+                txt = clean(x["word"])
+                if not txt:
+                    continue
+                parts.append("{\\c&H00FFFF&}" + txt + "{\\c&HFFFFFF&}" if j == i else txt)
+            if not parts:
+                continue
+            pop = "\\fscx85\\fscy85\\t(0,90,\\fscx100\\fscy100)" if i == 0 else ""
+            lines.append(
+                f"Dialogue: 0,{ts(start)},{ts(end)},Sub,,0,0,0,,{{\\an5\\pos(540,{sub_y}){pop}}}"
+                + " ".join(parts)
+            )
+    if cta and dur > 6:
+        c = cta.replace("{", "").replace("}", "").replace("\\", "").replace("\n", " ").strip()
+        lines.append(f"Dialogue: 1,{ts(dur - 2.3)},{ts(dur - 0.15)},Cta,,0,0,0,,"
+                     f"{{\\an5\\pos(540,1700)\\fad(250,250)}}{c}")
+    return head + "\n".join(lines) + "\n"
+
+
+def ff_path(p) -> str:
+    """Escape a file path for use inside an ffmpeg filter (works with Windows drive letters)."""
+    return str(p).replace("\\", "/").replace(":", "\\:").replace("'", "\\'")
+
+
+def keep_intervals(words, dur, max_gap=0.6, pad=0.12):
+    """Words (times relative to the clip start) -> pieces (a, b) to keep; long pauses are cut out."""
+    cuts = []
+    for x, y in zip(words, words[1:]):
+        if y["start"] - x["end"] > max_gap:
+            cuts.append((x["end"] + pad, y["start"] - pad))
+    keep, t = [], 0.0
+    for c0, c1 in cuts:
+        keep.append((t, c0))
+        t = c1
+    keep.append((t, dur))
+    return [(a, b) for a, b in keep if b - a > 0.05]
+
+
+def remap(t, ivs):
+    """Time in the original clip -> time in the trimmed clip."""
+    acc = 0.0
+    for a, b in ivs:
+        if t < a:
+            return acc
+        if t <= b:
+            return acc + (t - a)
+        acc += b - a
+    return acc
+
+
+def pre_graph(ivs, audio):
+    """Cut the kept pieces and join them. Produces [vc] (and [ac] when there is audio)."""
+    n = len(ivs)
+    if n == 1:
+        return "[0:v]null[vc];" + ("[0:a]anull[ac];" if audio else "")
+    g = f"[0:v]split={n}" + "".join(f"[sv{i}]" for i in range(n)) + ";"
+    if audio:
+        g += f"[0:a]asplit={n}" + "".join(f"[sa{i}]" for i in range(n)) + ";"
+    for i, (a, b) in enumerate(ivs):
+        g += f"[sv{i}]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[tv{i}];"
+        if audio:
+            g += f"[sa{i}]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS[ta{i}];"
+    g += "".join(f"[tv{i}]" + (f"[ta{i}]" if audio else "") for i in range(n))
+    g += f"concat=n={n}:v=1:a={1 if audio else 0}[vc]" + ("[ac];" if audio else ";")
+    return g
+
+
+def has_audio(src: str) -> bool:
+    import subprocess
+    p = subprocess.run([tools.find_ffmpeg(), "-hide_banner", "-i", str(src)], capture_output=True, text=True,
+                       errors="replace", **tools.popen_kwargs())
+    return "Audio:" in (p.stderr or "")
+
+
+def build_layout(o: dict, src="[vc]"):
+    """Vertical 1080x1920 layout. Returns (graph ending in [s], y position of the hook title)."""
+    layout = o.get("layout", "fit")
+    if layout == "stack":
+        cam = o.get("cam", "br")
+        cw, ch = float(o.get("cam_w", 0.25)), float(o.get("cam_h", 0.25))
+        fx = 1 - cw if cam[1] == "r" else 0
+        fy = 1 - ch if cam[0] == "b" else 0
+        return (
+            f"{src}split=2[a][b];"
+            f"[a]crop=iw*{cw}:ih*{ch}:iw*{fx}:ih*{fy},"
+            "scale=1080:640:force_original_aspect_ratio=increase,crop=1080:640[cam];"
+            "[b]crop=ih*1080/1280:ih,scale=1080:1280[game];"
+            "[cam][game]vstack[s];"
+        ), 640
+    if layout == "fit":
+        if o.get("bg", "blur") == "blur":
+            return (
+                f"{src}split=2[bg][fg];"
+                "[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+                "boxblur=6:2,scale=1080:1920,eq=brightness=-0.12[bgb];"
+                "[fg]scale=1080:1920:force_original_aspect_ratio=decrease[fgs];"
+                "[bgb][fgs]overlay=(W-w)/2:(H-h)/2[s];"
+            ), 480
+        return (f"{src}scale=1080:1920:force_original_aspect_ratio=decrease,"
+                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black[s];"), 480
+    cx = float(o.get("cx", 0.5))
+    return f"{src}crop=ih*9/16:ih:(iw-ih*9/16)*{cx}:0,scale=1080:1920[s];", 300
+
+
+def render_clip(src: str, out: str, start: float, end: float, words: list, hook: str,
+                opts: dict, tier, work: Path, job=None, on_progress=lambda f: None):
+    """words: [{word,start,end}] with times relative to the SOURCE video. Returns the output path."""
+    s0 = max(start - LEAD_IN, 0.0)
+    dur = (end + TAIL) - s0
+    if dur <= 1:
+        raise ValueError("Clip is too short")
+    audio = has_audio(src)
+
+    rel = []
+    for w in words:
+        if w["start"] >= s0 - 0.01 and w["end"] <= s0 + dur + 0.01:
+            rel.append({"word": w["word"], "start": max(w["start"] - s0, 0.0), "end": max(w["end"] - s0, 0.05)})
+
+    # cut dead air between sentences (never trims a clip down to almost nothing)
+    ivs = [(0.0, dur)]
+    if opts.get("trim_silence", True) and len(rel) > 5:
+        gap = max(float(opts.get("max_gap", 0.6)), 0.3)
+        for _ in range(3):
+            ivs = keep_intervals(rel, dur, gap)
+            if len(ivs) <= 40:
+                break
+            gap += 0.3
+        if sum(b - a for a, b in ivs) < 12:
+            ivs = [(0.0, dur)]
+    dur_out = sum(b - a for a, b in ivs)
+    if len(ivs) > 1:
+        rel = [{"word": w["word"], "start": remap(w["start"], ivs), "end": remap(w["end"], ivs)} for w in rel]
+
+    layout, hook_y = build_layout(opts)
+    sub_y = int(opts.get("sub_y") or (1400 if opts.get("layout", "fit") == "fit" else 1500))
+    ass = Path(work) / (Path(out).stem + ".ass")
+    ass.write_text(make_ass(rel if opts.get("subs", True) else [], sub_y, hook, hook_y,
+                            opts.get("words_per_line", 3), opts.get("cta", ""), dur_out), encoding="utf-8")
+
+    fade_out = max(dur_out - 0.3, 0)
+    sub = f"subtitles='{ff_path(ass)}':fontsdir='{ff_path(tools.fonts_dir())}'"
+    post = f"setsar=1,{sub},fade=t=in:d=0.3,fade=t=out:st={fade_out:.2f}:d=0.3"
+    if opts.get("bar", True):
+        tail = (f"[s]{post}[v0];color=c=0xFFD400:s=1080x12[bar];"
+                f"[v0][bar]overlay=x='-w+w*t/{dur_out:.2f}':y=0:shortest=1[v]")
+    else:
+        tail = f"[s]{post}[v]"
+    fc = pre_graph(ivs, audio) + layout + tail
+    maps = ["-map", "[v]"]
+    if audio:   # gentle voice clean-up, levelled to the Shorts standard (-14 LUFS)
+        fc += (f";[ac]highpass=f=70,acompressor=threshold=0.125:ratio=3:attack=5:release=80,"
+               f"loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]")
+        maps += ["-map", "[aout]"]
+
+    cmd = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
+           "-ss", f"{s0:.2f}", "-t", f"{dur:.2f}", "-i", src, "-filter_complex", fc] + maps + [
+           "-t", f"{dur_out:.2f}", "-r", "30", "-pix_fmt", "yuv420p",
+           "-c:v", "libx264", "-preset", tier.preset, "-crf", str(tier.crf)]
+    if audio:
+        cmd += ["-c:a", "aac", "-b:a", "160k"]
+    cmd += ["-movflags", "+faststart", out]
+
+    def on_line(line):
+        if line.startswith("out_time_ms="):
+            try:
+                on_progress(min(int(line.split("=")[1]) / 1e6 / dur_out, 1.0))
+            except (ValueError, ZeroDivisionError):
+                pass
+
+    try:
+        rc, tail_lines = tools.run_stream(cmd, on_line, job)
+    finally:
+        try:
+            os.remove(ass)
+        except OSError:
+            pass
+    if rc != 0 or not os.path.exists(out):
+        msg = "\n".join(l for l in tail_lines if "=" not in l.split(" ")[0])[-600:]
+        raise RuntimeError(f"Rendering failed: {msg}")
+    return out

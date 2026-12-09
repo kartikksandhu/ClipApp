@@ -1,0 +1,32 @@
+name: Build Windows installer
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: choco install innosetup -y
+      - run: powershell -ExecutionPolicy Bypass -File build/build.ps1
+      - name: Package and checksum
+        shell: pwsh
+        run: |
+          Compress-Archive -Path dist\ClipApp -DestinationPath Output\ClipApp-portable.zip
+          Get-FileHash Output\ClipApp-Setup.exe, Output\ClipApp-portable.zip -Algorithm SHA256 |
+            ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Set-Content Output\SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with: { name: ClipApp-build, path: Output/* }
+      - name: Create a draft release (only when you push a tag like v0.2.0)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: Output/*
+          draft: true
+          prerelease: true
+          generate_release_notes: true

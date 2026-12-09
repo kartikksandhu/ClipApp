@@ -1,0 +1,108 @@
+"""Download the Whisper speech model with resume, retries and real progress."""
+import fnmatch
+import time
+from pathlib import Path
+
+import requests
+
+from . import config
+
+REPOS = {
+    "tiny": "Systran/faster-whisper-tiny",
+    "base": "Systran/faster-whisper-base",
+    "small": "Systran/faster-whisper-small",
+    "medium": "Systran/faster-whisper-medium",
+}
+WANTED = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
+HF = "https://huggingface.co"
+
+
+def model_dir(name: str) -> Path:
+    return config.WHISPER_DIR / name
+
+
+def is_ready(name: str) -> bool:
+    d = model_dir(name)
+    return (d / ".complete").exists() and (d / "model.bin").exists()
+
+
+def _list_files(repo: str):
+    r = requests.get(f"{HF}/api/models/{repo}", params={"blobs": "true"}, timeout=30)
+    r.raise_for_status()
+    files = []
+    for s in r.json().get("siblings", []):
+        n = s["rfilename"]
+        if any(fnmatch.fnmatch(n, p) for p in WANTED):
+            files.append((n, int(s.get("size") or 0)))
+    if not files:
+        raise RuntimeError(f"No model files found for {repo}")
+    return files
+
+
+def _fetch(url: str, dest: Path, expected: int, on_bytes, retries: int = 8):
+    part = dest.with_suffix(dest.suffix + ".part")
+    attempt = 0
+    while True:
+        have = part.stat().st_size if part.exists() else 0
+        if expected and have == expected:
+            break
+        try:
+            headers = {"Range": f"bytes={have}-"} if have else {}
+            with requests.get(url, headers=headers, stream=True, timeout=(15, 60)) as r:
+                if r.status_code == 416:      # already complete
+                    break
+                r.raise_for_status()
+                mode = "ab" if (have and r.status_code == 206) else "wb"
+                if mode == "wb":
+                    have = 0
+                with open(part, mode) as f:
+                    for chunk in r.iter_content(chunk_size=1024 * 256):
+                        if chunk:
+                            f.write(chunk)
+                            have += len(chunk)
+                            on_bytes(len(chunk))
+            if not expected or part.stat().st_size >= expected:
+                break
+        except (requests.RequestException, OSError):
+            attempt += 1
+            if attempt > retries:
+                raise
+            time.sleep(min(2 * attempt, 15))
+    part.replace(dest)
+
+
+def download_whisper(name: str, progress=lambda frac, msg: None) -> Path:
+    """progress(fraction 0..1, message)"""
+    if name not in REPOS:
+        raise ValueError(f"Unknown Whisper model: {name}")
+    config.ensure_dirs()
+    d = model_dir(name)
+    if is_ready(name):
+        progress(1.0, "Speech model already installed")
+        return d
+    d.mkdir(parents=True, exist_ok=True)
+    repo = REPOS[name]
+    progress(0.0, "Preparing speech model download...")
+    files = _list_files(repo)
+    total = sum(s for _, s in files) or 1
+    done = 0
+    last = [0.0]
+
+    def on_bytes(n):
+        nonlocal done
+        done += n
+        now = time.time()
+        if now - last[0] > 0.25:
+            last[0] = now
+            progress(min(done / total, 0.999),
+                     f"Downloading speech model ({done / 1e6:.0f} of {total / 1e6:.0f} MB)")
+
+    for fname, size in files:
+        dest = d / fname
+        if dest.exists() and (not size or dest.stat().st_size == size):
+            done += dest.stat().st_size
+            continue
+        _fetch(f"{HF}/{repo}/resolve/main/{fname}", dest, size, on_bytes)
+    (d / ".complete").write_text("ok")
+    progress(1.0, "Speech model ready")
+    return d

@@ -1,0 +1,6 @@
+fastapi>=0.110
+uvicorn>=0.29
+requests>=2.31
+numpy>=1.26
+faster-whisper>=1.0
+pywebview>=5.0

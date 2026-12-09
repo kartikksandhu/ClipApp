@@ -1,0 +1,7 @@
+.venv/
+dist/
+Output/
+build/work/
+tools/*.exe
+__pycache__/
+*.pyc
