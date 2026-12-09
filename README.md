@@ -39,28 +39,39 @@ You can change the level later in **Settings**. Downloads resume if your connect
 
 <p align="center"><img src="docs/home.png" alt="Main screen" width="640"></p>
 
-1. Paste a video link, or press **Browse** to pick a file.
-2. Optional: describe the moments you want ("startups, practical tips").
-3. Choose a **layout** and how many clips, then press **Make clips**.
-4. Preview the clips. Each one has **Copy title / description / tags** buttons.
-5. Press **Upload on YouTube Studio**, and paste the text in.
+1. Paste or drop a video link, or press **Browse…** to pick a local file.
+2. Optional: describe the **Moment Focus** you want (`"startups, practical tips"`), clip count, and min/max duration.
+3. Choose a **9:16 Framing** layout and an **Editing Style** — the **Frame Preview** on the right updates live as you adjust options.
+4. Press **Make Clips** (`Ctrl+Enter` / `Cmd+Enter`) and follow the 5-stage pipeline.
+5. Preview finished clips in the **Clips** inspector. Each clip has **Copy** buttons for title, hook, description, and tags, plus **Copy All**.
+6. Press **YouTube Studio** (or **Open Folder**) to upload.
 
-Clips are saved in `Videos\ClipApp\<video title>\`, together with `upload_info.txt` containing every title, hook, description and tag.
+Clips are saved in `Videos\ClipApp\<video title>\`, together with `upload_info.txt` and `clips.json`.
 
 ### Layouts
 
 | Layout | Use it for |
 |---|---|
-| Full video (blurred background) | podcasts, interviews, tutorials, any normal horizontal video |
-| Facecam on top + gameplay | streams with a facecam in a corner (choose the corner and size in *More options*) |
-| Center crop | videos where the speaker stays in the middle |
+| **Full Video** (Blurred or Solid Black fill) | podcasts, interviews, tutorials, any normal horizontal video |
+| **Facecam** (Split 1/3 + 2/3) | streams with a facecam in a corner (pick the corner and width/height %) |
+| **Center Crop** (Full-bleed 9:16) | talking-head videos, with a **Horizontal Crop Focus** slider |
+
+### Editing styles
+
+| Style | Look & feel |
+|---|---|
+| **Bold Impact** | Uppercase captions, heavy black outline, bright yellow active word & gold hook banner |
+| **Neon Pill** | Dark caption pill backdrop, electric cyan active word with per-word pop |
+| **Retention Red** | Vivid contrast grade, coral-red hook banner, lime-green active word with per-word pop |
+| **Clean Editorial** | Natural mixed-case captions, thin outline, sky-blue highlight & dark slate hook pill |
+| **Cinema Warm** | Moody film grade, warm ivory mixed-case captions, amber highlight |
 
 ### What the editing does
 
 - Starts and ends on full sentences, with a short lead-in so no word is cut off
 - Cuts dead air between sentences (can be turned off)
-- Word-by-word captions with the spoken word highlighted
-- On-screen hook for the first 3 seconds, optional end text, a thin progress bar
+- Word-by-word captions with the active spoken word highlighted
+- On-screen hook for the first 3 seconds, optional end call-to-action, and a thin top progress bar
 - Voice clean-up and loudness levelled to the Shorts standard
 
 ### How clips are chosen
@@ -84,10 +95,13 @@ The AI is strict, so you may get fewer clips than you asked for. That is intende
 | Window is blank | Install the [Microsoft Edge WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Most PCs already have it. |
 | Download fails for a link | The downloader updates itself, so try again. Private, members-only and live videos can fail. |
 | Setup stops with an error | Press **Retry**. For Ollama problems, install Ollama from ollama.com, then retry. |
-| Clips look wrong with a facecam | Choose the *Facecam* layout and set the corner and size in *More options*. |
+| Clips look wrong with a facecam | Choose the **Facecam** layout and set the corner and width/height % right below it. |
 | Something else | Open an [issue](../../issues) and attach `%LOCALAPPDATA%\ClipApp\logs\errors.log`. |
 
-Your settings and models live in `%LOCALAPPDATA%\ClipApp`. Uninstalling keeps them on purpose. Delete that folder to remove everything.
+### Removing models, cache, and settings
+
+- **From inside the app:** Open **Settings** (`Ctrl+,` / `Cmd+,`) → **Delete Models & Reset…**. This removes Whisper speech models, downloaded tools, logs, and settings (and optionally ClipApp's Ollama AI models) without touching your exported clips in `Videos\ClipApp`.
+- **Manually:** ClipApp stores speech models, downloader cache, logs, and `settings.json` in `%LOCALAPPDATA%\ClipApp`. Ollama stores its AI models in `%USERPROFILE%\.ollama\models`. Deleting those folders removes everything.
 
 ## Build from source
 
@@ -99,7 +113,7 @@ python -m app --cli <link> --tier lite
 pytest -q tests
 ```
 
-Development needs `ffmpeg` and `yt-dlp` on your PATH. To build the Windows installer, see [RELEASING.md](RELEASING.md).
+Development needs `ffmpeg` and `yt-dlp` on your PATH. To build the Windows `.exe` and installer locally, run `powershell -ExecutionPolicy Bypass -File build\build.ps1`.
 
 ## Credits and licenses
 
