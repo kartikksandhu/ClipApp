@@ -6,3 +6,7 @@ build/work/
 tools/*.exe
 __pycache__/
 *.pyc
+.pytest_cache/
+.playwright-mcp/
+*.log
+.env
