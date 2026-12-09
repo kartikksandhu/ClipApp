@@ -115,6 +115,16 @@ pytest -q tests
 
 Development needs `ffmpeg` and `yt-dlp` on your PATH. To build the Windows `.exe` and installer locally, run `powershell -ExecutionPolicy Bypass -File build\build.ps1`.
 
+## Copyright
+
+Copyright (c) 2026 Kartik Sandhu.
+All Rights Reserved.
+
+This repository and its source code are proprietary.
+No permission is granted to copy, modify, distribute,
+reproduce, or commercially exploit this software
+without prior written permission from the copyright owner.
+
 ## Credits and licenses
 
-ClipApp is released under the [MIT License](LICENSE). It bundles or downloads FFmpeg, yt-dlp, faster-whisper, Whisper models, Ollama and Qwen models, each under its own license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+ClipApp bundles or downloads FFmpeg, yt-dlp, faster-whisper, Whisper models, Ollama and Qwen models, each under its own license. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
