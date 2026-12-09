@@ -98,19 +98,36 @@ def media_duration(src: Path) -> float:
     return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3)) if m else 0.0
 
 
+def _load_whisper(model_dir: Path, hw, job):
+    import numpy as np
+    from faster_whisper import WhisperModel
+
+    threads = min(max(1, (hw.cpu_cores or 2) - 1), 8)
+    try:
+        import ctranslate2
+        if ctranslate2.get_cuda_device_count() > 0:
+            m = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
+            segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
+            list(segs)
+            job.log("Speech model running on GPU (CUDA)")
+            return m
+    except Exception:
+        pass
+    job.log(f"Speech model running on CPU ({threads} threads)")
+    return WhisperModel(str(model_dir), device="cpu", compute_type="int8", cpu_threads=threads)
+
+
 def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
     """Audio is decoded by our own ffmpeg and passed to Whisper as an array (no PyAV involved)."""
     import subprocess
 
     import numpy as np
-    from faster_whisper import WhisperModel
 
     if not models.is_ready(tier.whisper):
         raise RuntimeError("The speech model is missing. Open Settings and run the setup again.")
     job.set("transcribe", 0.15, "Loading speech model...")
-    threads = max(1, (hw.cpu_cores or 2) - 1)
-    model = WhisperModel(str(models.model_dir(tier.whisper)), device="cpu", compute_type="int8", cpu_threads=threads)
-    beam = 1 if tier.key in ("lite", "basic") else 2
+    model = None
+    beam = 1 if tier.key in ("lite", "basic", "standard") else 2
     total = media_duration(src) or 1.0
 
     cmd = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-i", str(src), "-vn", "-ac", "1",
@@ -118,11 +135,13 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **tools.popen_kwargs())
     job.proc = p
 
-    out, words = [], []
+    out, words, sec_rms = [], [], []
     pending = bytearray()
+    rms_buf = np.zeros(0, dtype=np.float32)
     buf = np.zeros(0, dtype=np.float32)
     offset, eof = 0.0, False
     try:
+        model = _load_whisper(models.model_dir(tier.whisper), hw, job)
         while True:
             while not eof and len(buf) < BLOCK_S * SR:
                 data = p.stdout.read(SR * 4 * 20)
@@ -132,8 +151,15 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
                 pending += data
                 n = len(pending) // 4 * 4
                 if n:
-                    buf = np.concatenate([buf, np.frombuffer(bytes(pending[:n]), dtype=np.float32)])
+                    chunk_arr = np.frombuffer(bytes(pending[:n]), dtype=np.float32)
                     del pending[:n]
+                    buf = np.concatenate([buf, chunk_arr])
+                    rms_buf = np.concatenate([rms_buf, chunk_arr])
+                    n_sec = len(rms_buf) // SR
+                    if n_sec:
+                        frames = rms_buf[:n_sec * SR].reshape(n_sec, SR)
+                        sec_rms.extend(np.sqrt((frames ** 2).mean(axis=1)).tolist())
+                        rms_buf = rms_buf[n_sec * SR:]
                 job.check()
             if len(buf) == 0 or (eof and len(buf) < SR // 2):
                 break
@@ -168,11 +194,13 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
                 break
             buf = buf[int(advance * SR):]
             offset += advance
+        job._energy = picker.normalise_energy(sec_rms)
     finally:
         job.proc = None
         if p.poll() is None:
-            p.kill()
-        del model
+            tools.kill_process_tree(p)
+        if model is not None:
+            del model
         gc.collect()  # give the memory back before the AI model loads (matters on small PCs)
     return out, words, total
 
@@ -238,12 +266,14 @@ def run_job(job):
         job.check()
 
         job.set("analyze", 0.56, "Measuring loudness...")
-        try:
-            energy = loudness(job, src)
-        except Cancelled:
-            raise
-        except Exception:
-            energy = []
+        energy = getattr(job, "_energy", None)
+        if not energy:
+            try:
+                energy = loudness(job, src)
+            except Cancelled:
+                raise
+            except Exception:
+                energy = []
         job.check()
 
         focus = str(o.get("focus", "")).strip()
@@ -276,6 +306,7 @@ def run_job(job):
             folder = out_root / f"{safe_name(job.title or 'video')} {time.strftime('%Y-%m-%d %H%M')}"
         folder.mkdir(parents=True, exist_ok=True)
 
+        render_opts = {**o, "has_audio": render.has_audio(str(src))}
         clips = []
         for i, (c, m) in enumerate(zip(picks, metas), 1):
             job.check()
@@ -283,7 +314,7 @@ def run_job(job):
             span = 0.28 / len(picks)
             job.set("render", base, f"Editing clip {i} of {len(picks)}...")
             out = folder / f"{i:02d}_{slug(m['title'])}.mp4"
-            render.render_clip(str(src), str(out), c["start"], c["end"], words, m["hook"], o, tier, work, job,
+            render.render_clip(str(src), str(out), c["start"], c["end"], words, m["hook"], render_opts, tier, work, job,
                                on_progress=lambda f, i=i, base=base, span=span:
                                job.set("render", base + span * f, f"Editing clip {i} of {len(picks)}... {int(f * 100)}%"))
             clips.append({"file": out.relative_to(out_root).as_posix(), "path": str(out), "title": m["title"],

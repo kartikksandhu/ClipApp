@@ -6,178 +6,257 @@
 <title>ClipApp</title>
 <style>
 :root{
-  --bg:#0b0d12;--panel:#131720;--panel2:#1a202c;--panel3:#222938;
-  --text:#f1f4f9;--muted:#939eb0;--line:#262e3d;
-  --accent:#ffd400;--accent-hover:#ffe033;--accent-text:#161200;
-  --ok:#34d399;--ok-bg:rgba(52,211,153,.12);
-  --bad:#f87171;--bad-bg:rgba(248,113,113,.12);
-  --info:#60a5fa;--info-bg:rgba(96,165,250,.12);
-  --radius:14px;--shadow:0 10px 30px rgba(0,0,0,.35);
+  --bg:#0E1015;--surface:#161922;--surface-2:#1E2330;--surface-3:#272D3D;
+  --ink:#F5F6FA;--ink-2:#9CA4B5;--sep:rgba(255,255,255,.10);--sep-strong:rgba(255,255,255,.22);
+  --accent:#FFD400;--accent-hover:#FFE033;--accent-ink:#141100;
+  --focus:#0A84FF;--ok:#30D158;--ok-bg:rgba(48,209,88,.14);
+  --bad:#FF453A;--bad-bg:rgba(255,69,58,.14);
+  --glass:rgba(22,25,34,.72);--glass-solid:#161922;
+  --radius:14px;--radius-sm:10px;--shadow:0 8px 28px rgba(0,0,0,.32);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI",system-ui,sans-serif;
   color-scheme:dark;
 }
 @media (prefers-color-scheme: light){
   :root{
-    --bg:#f3f5f9;--panel:#ffffff;--panel2:#f6f8fb;--panel3:#ebeef4;
-    --text:#121620;--muted:#5c6678;--line:#dfe4ed;
-    --accent:#f5bd00;--accent-hover:#e5b000;--accent-text:#161200;
-    --ok:#0d9460;--ok-bg:rgba(13,148,96,.1);
-    --bad:#dc2626;--bad-bg:rgba(220,38,38,.08);
-    --info:#2563eb;--info-bg:rgba(37,99,235,.08);
-    --shadow:0 8px 24px rgba(15,23,42,.06);
+    --bg:#F5F5F7;--surface:#FFFFFF;--surface-2:#F2F3F7;--surface-3:#E5E7EE;
+    --ink:#1D1D1F;--ink-2:#525660;--sep:rgba(0,0,0,.09);--sep-strong:rgba(0,0,0,.20);
+    --accent:#F5BD00;--accent-hover:#E6B000;--accent-ink:#141100;
+    --focus:#0071E3;--ok:#1D8F4E;--ok-bg:rgba(29,143,78,.10);
+    --bad:#D70015;--bad-bg:rgba(215,0,21,.08);
+    --glass:rgba(255,255,255,.76);--glass-solid:#FFFFFF;
+    --shadow:0 4px 20px rgba(0,0,0,.06);
     color-scheme:light;
   }
 }
+@media (prefers-contrast: more){
+  :root{--sep:var(--sep-strong);--ink-2:var(--ink)}
+}
+
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 "Segoe UI",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased}
-header{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;padding:12px 24px;background:var(--panel);border-bottom:1px solid var(--line)}
+body{
+  margin:0;background:var(--bg);color:var(--ink);
+  font:13.5px/1.5 var(--font);-webkit-font-smoothing:antialiased;
+}
+
+/* Functional layer: Liquid Glass toolbar only */
+header{
+  position:sticky;top:0;z-index:30;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:11px 24px;min-height:54px;
+  background:var(--glass);
+  -webkit-backdrop-filter:blur(22px) saturate(1.4);
+  backdrop-filter:blur(22px) saturate(1.4);
+  border-bottom:1px solid var(--sep);
+}
+@media (prefers-reduced-transparency: reduce){
+  header{background:var(--glass-solid);-webkit-backdrop-filter:none;backdrop-filter:none}
+}
+
 .brand{display:flex;align-items:center;gap:10px}
-.logo{width:30px;height:30px;border-radius:9px;background:var(--accent);color:var(--accent-text);display:grid;place-items:center;font-weight:900;font-size:15px}
-header h1{font-size:17px;margin:0;font-weight:700;letter-spacing:-.2px}
-header h1 span{color:var(--accent)}
-.hdr-actions{display:flex;align-items:center;gap:8px}
-.pill{font-size:12px;padding:4px 10px;border-radius:99px;background:var(--panel2);border:1px solid var(--line);color:var(--muted)}
-main{max-width:1040px;margin:0 auto;padding:24px 20px 48px}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:22px;margin-bottom:18px;box-shadow:var(--shadow)}
-h2{margin:0 0 4px;font-size:18px;font-weight:700}
-h3{margin:0 0 8px;font-size:14px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.5px}
-.muted{color:var(--muted)}
+.app-icon{
+  width:28px;height:28px;border-radius:7px;background:var(--accent);color:var(--accent-ink);
+  display:grid;place-items:center;font-weight:800;font-size:14px;flex-shrink:0;
+}
+header h1{font-size:16px;font-weight:700;margin:0;letter-spacing:-.2px}
+.tier-pill{
+  font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;
+  background:var(--surface-2);border:1px solid var(--sep);color:var(--ink-2);
+}
+
+main{max-width:960px;margin:0 auto;padding:24px 20px 56px}
+
+/* Content layer: solid standard surfaces (never glass) */
+.card{
+  background:var(--surface);border:1px solid var(--sep);border-radius:var(--radius);
+  padding:22px 24px;margin-bottom:18px;box-shadow:var(--shadow);
+}
+h2{margin:0 0 4px;font-size:18px;font-weight:700;letter-spacing:-.2px}
+h3{margin:0 0 8px;font-size:12px;font-weight:600;color:var(--ink-2);text-transform:uppercase;letter-spacing:.45px}
+.sub{color:var(--ink-2);margin:0 0 16px;font-size:13.5px}
+.muted{color:var(--ink-2)}
 .small{font-size:12px}
+.num{font-variant-numeric:tabular-nums}
+
 .row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
 .between{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .grow{flex:1;min-width:240px}
-label.lbl{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-bottom:5px;text-transform:uppercase;letter-spacing:.55px}
-input[type=text],input[type=number],select,textarea{
-  width:100%;background:var(--panel2);color:var(--text);border:1px solid var(--line);
-  border-radius:10px;padding:10px 12px;font:inherit;transition:border-color .15s,box-shadow .15s
-}
-input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(255,212,0,.18)}
-button{
-  font:inherit;font-weight:600;border-radius:10px;padding:10px 16px;cursor:pointer;
-  background:var(--panel2);color:var(--text);border:1px solid var(--line);
-  display:inline-flex;align-items:center;justify-content:center;gap:7px;transition:all .15s
-}
-button:hover:not(:disabled){background:var(--panel3);border-color:var(--muted)}
-button.primary{background:var(--accent);color:var(--accent-text);border-color:transparent;font-weight:700}
-button.primary:hover:not(:disabled){background:var(--accent-hover)}
-button.ghost{background:transparent;border-color:transparent;color:var(--muted);padding:6px 10px}
-button.ghost:hover:not(:disabled){background:var(--panel2);color:var(--text)}
-button:disabled{opacity:.5;cursor:not-allowed}
 
-.banner{padding:11px 14px;border-radius:10px;font-size:13px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:10px}
+label.lbl{
+  display:block;font-size:12px;font-weight:600;color:var(--ink-2);
+  margin-bottom:6px;
+}
+input[type=text],input[type=number],select{
+  width:100%;min-height:36px;background:var(--surface-2);color:var(--ink);
+  border:1px solid var(--sep);border-radius:var(--radius-sm);
+  padding:7px 11px;font:inherit;transition:border-color .15s,box-shadow .15s;
+}
+input:focus-visible,select:focus-visible,button:focus-visible,.lcard:focus-visible,.tier:focus-visible{
+  outline:2px solid var(--focus);outline-offset:2px;
+}
+input:focus,select:focus{border-color:var(--focus)}
+
+button{
+  font:inherit;font-weight:600;min-height:36px;padding:7px 15px;
+  border-radius:var(--radius-sm);cursor:pointer;
+  background:var(--surface-2);color:var(--ink);border:1px solid var(--sep);
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;
+  transition:background .12s,border-color .12s,transform .08s;
+}
+button:hover:not(:disabled){background:var(--surface-3);border-color:var(--sep-strong)}
+button:active:not(:disabled){transform:scale(.985)}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:transparent;font-weight:700}
+button.primary:hover:not(:disabled){background:var(--accent-hover)}
+button.ghost{background:transparent;border-color:transparent;color:var(--ink-2);padding:6px 11px}
+button.ghost:hover:not(:disabled){background:var(--surface-2);color:var(--ink)}
+button:disabled{opacity:.48;cursor:not-allowed}
+
+.banner{
+  padding:11px 14px;border-radius:var(--radius-sm);font-size:13px;margin-bottom:16px;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+}
 .banner.err{background:var(--bad-bg);border:1px solid var(--bad);color:var(--bad)}
 .banner.ok{background:var(--ok-bg);border:1px solid var(--ok);color:var(--ok)}
-.banner.info{background:var(--info-bg);border:1px solid var(--info);color:var(--info)}
 
-/* Setup & Hardware */
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin:14px 0}
-.stat{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
-.stat span{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
-.stat b{display:block;font-size:15px;margin-top:2px}
-.tier{display:flex;gap:14px;align-items:flex-start;padding:14px;border:1px solid var(--line);border-radius:12px;margin-top:10px;cursor:pointer;transition:border-color .15s,background .15s}
-.tier:hover{border-color:var(--muted)}
-.tier.sel{border-color:var(--accent);background:var(--panel2)}
-.tier input{margin-top:4px;accent-color:var(--accent)}
-.badge{font-size:11px;padding:2px 8px;border-radius:99px;background:var(--accent);color:var(--accent-text);font-weight:700;margin-left:8px}
-.badge.subtle{background:var(--panel3);color:var(--text);font-weight:600}
-.warn{color:var(--bad);font-size:12px;margin-top:4px}
+/* Hardware summary & Tier cards */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin:14px 0 18px}
+.stat{background:var(--surface-2);border:1px solid var(--sep);border-radius:var(--radius-sm);padding:10px 13px}
+.stat span{display:block;font-size:12px;color:var(--ink-2)}
+.stat b{display:block;font-size:14.5px;margin-top:2px;font-weight:700}
 
-/* Layout visual cards */
-.layout-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:4px}
+.tier{
+  display:flex;gap:13px;align-items:flex-start;padding:13px 14px;
+  border:1px solid var(--sep);border-radius:12px;margin-top:10px;cursor:pointer;
+  background:var(--surface);transition:border-color .15s,background .15s;
+}
+.tier:hover{border-color:var(--sep-strong)}
+.tier.sel{border-color:var(--focus);background:var(--surface-2)}
+.tier input{margin-top:3px;accent-color:var(--focus);width:16px;height:16px}
+.badge{
+  font-size:11px;padding:2px 8px;border-radius:99px;
+  background:var(--accent);color:var(--accent-ink);font-weight:700;margin-left:8px;
+}
+.badge.subtle{background:var(--surface-3);color:var(--ink);font-weight:600;margin-left:0}
+.warn{color:var(--bad);font-size:12px;margin-top:4px;font-weight:600}
+
+/* Layout selector */
+.layout-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
 @media (max-width:640px){.layout-grid{grid-template-columns:1fr}}
-.lcard{display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--panel2);cursor:pointer;transition:all .15s;text-align:left}
-.lcard:hover{border-color:var(--muted)}
-.lcard.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
-.lpreview{width:28px;height:46px;border-radius:5px;border:1px solid var(--line);background:#000;position:relative;flex-shrink:0;overflow:hidden;display:flex;align-items:center;justify-content:center}
-.lpreview.fit::before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,#2a3245,#141822)}
-.lpreview.fit::after{content:"";position:relative;width:100%;height:16px;background:var(--accent);opacity:.85}
+.lcard{
+  display:flex;align-items:center;gap:12px;padding:10px 12px;min-height:58px;
+  border:1px solid var(--sep);border-radius:11px;background:var(--surface-2);
+  cursor:pointer;text-align:left;transition:border-color .15s,background .15s;
+}
+.lcard:hover{border-color:var(--sep-strong)}
+.lcard.sel{border-color:var(--focus);box-shadow:inset 0 0 0 1px var(--focus)}
+.lpreview{
+  width:26px;height:44px;border-radius:5px;border:1px solid var(--sep-strong);
+  background:#111;position:relative;flex-shrink:0;overflow:hidden;
+  display:flex;align-items:center;justify-content:center;
+}
+.lpreview.fit::before{content:"";position:absolute;inset:0;background:linear-gradient(135deg,#2a3142,#161a24)}
+.lpreview.fit::after{content:"";position:relative;width:100%;height:15px;background:var(--accent);opacity:.9}
 .lpreview.stack{flex-direction:column}
-.lpreview.stack::before{content:"";width:100%;height:35%;background:var(--accent);opacity:.85}
+.lpreview.stack::before{content:"";width:100%;height:35%;background:var(--accent);opacity:.9}
 .lpreview.stack::after{content:"";width:100%;height:65%;background:#2b364d}
-.lpreview.center::after{content:"";width:100%;height:100%;background:linear-gradient(180deg,var(--accent),#2b364d);opacity:.85}
-.lcard b{display:block;font-size:13px}
-.lcard span{display:block;font-size:11px;color:var(--muted)}
+.lpreview.center::after{content:"";width:100%;height:100%;background:linear-gradient(180deg,var(--accent),#2b364d);opacity:.9}
+.lcard b{display:block;font-size:13px;color:var(--ink)}
+.lcard span{display:block;font-size:12px;color:var(--ink-2)}
 
-/* Options */
-details{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
-summary{cursor:pointer;color:var(--muted);font-weight:600;font-size:13px;user-select:none}
-summary:hover{color:var(--text)}
-.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px;margin-top:14px}
-.check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer;padding-top:18px}
-.check input{accent-color:var(--accent);width:16px;height:16px}
+/* Progressive disclosure */
+details{margin-top:16px;border-top:1px solid var(--sep);padding-top:12px}
+summary{cursor:pointer;color:var(--ink-2);font-weight:600;font-size:13px;user-select:none;padding:4px 0}
+summary:hover{color:var(--ink)}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:12px;margin-top:12px}
+.check{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--ink);cursor:pointer;padding-top:20px;min-height:36px}
+.check input{accent-color:var(--focus);width:16px;height:16px}
 
 /* Progress & Stepper */
-.bar{height:8px;border-radius:99px;background:var(--panel3);overflow:hidden;margin:12px 0 8px}
-.bar>div{height:100%;width:0;background:var(--accent);transition:width .35s ease}
+.bar{height:7px;border-radius:99px;background:var(--surface-3);overflow:hidden;margin:12px 0 8px}
+.bar>div{height:100%;width:0;background:var(--accent);border-radius:99px;transition:width .3s ease}
 .stepper{display:grid;grid-template-columns:repeat(5,1fr);gap:6px;margin:14px 0 10px}
 @media (max-width:640px){.stepper{grid-template-columns:repeat(2,1fr)}}
-.step{padding:7px 8px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);font-size:11px;font-weight:600;color:var(--muted);text-align:center;transition:all .2s}
-.step.active{border-color:var(--accent);color:var(--text);background:var(--panel3)}
+.step{
+  padding:7px 8px;border-radius:8px;background:var(--surface-2);border:1px solid var(--sep);
+  font-size:12px;font-weight:600;color:var(--ink-2);text-align:center;
+  display:flex;align-items:center;justify-content:center;gap:5px;
+}
+.step.active{border-color:var(--focus);color:var(--ink);background:var(--surface-3)}
 .step.done{border-color:var(--ok);color:var(--ok);background:var(--ok-bg)}
-.logbox{margin-top:10px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font:12px/1.45 Consolas,monospace;color:var(--muted);max-height:140px;overflow-y:auto;white-space:pre-wrap}
+.logbox{
+  margin-top:10px;background:var(--bg);border:1px solid var(--sep);border-radius:var(--radius-sm);
+  padding:10px 12px;font:12px/1.45 ui-monospace,SFMono-Regular,Consolas,monospace;
+  color:var(--ink-2);max-height:140px;overflow-y:auto;white-space:pre-wrap;
+}
 
-/* Results */
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:16px;margin-top:16px}
-.clip{background:var(--panel2);border-radius:12px;overflow:hidden;border:1px solid var(--line);display:flex;flex-direction:column}
-.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block;max-height:420px;object-fit:contain}
+/* Generated Clips */
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(265px,1fr));gap:16px;margin-top:16px}
+.clip{
+  background:var(--surface-2);border-radius:12px;overflow:hidden;border:1px solid var(--sep);
+  display:flex;flex-direction:column;
+}
+.clip video{width:100%;aspect-ratio:9/16;background:#000;display:block;max-height:400px;object-fit:contain}
 .clip .info{padding:14px;display:flex;flex-direction:column;gap:8px;flex:1}
 .clip .t{font-weight:700;font-size:14px;line-height:1.35}
-.clip .meta{font-size:12px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;gap:6px}
-.clip .hook{font-size:12px;background:var(--panel3);padding:6px 9px;border-radius:8px;border-left:3px solid var(--accent)}
-.clip .desc{font-size:12px;color:var(--muted);white-space:pre-line;max-height:76px;overflow-y:auto;background:var(--panel);padding:8px;border-radius:8px;border:1px solid var(--line)}
+.clip .meta{font-size:12px;color:var(--ink-2);display:flex;align-items:center;justify-content:space-between;gap:6px}
+.clip .hook{font-size:12px;background:var(--surface-3);padding:7px 10px;border-radius:8px;border-left:3px solid var(--accent)}
+.clip .desc{
+  font-size:12px;color:var(--ink-2);white-space:pre-line;max-height:78px;overflow-y:auto;
+  background:var(--surface);padding:8px 10px;border-radius:8px;border:1px solid var(--sep);
+}
 .btns{display:flex;gap:6px;flex-wrap:wrap;margin-top:auto;padding-top:4px}
-.btns button{padding:6px 10px;font-size:12px;border-radius:8px;flex:1}
+.btns button{min-height:32px;padding:5px 9px;font-size:12px;border-radius:8px;flex:1}
 
 .hidden{display:none!important}
-.notice{font-size:12px;color:var(--muted);margin-top:12px}
+
+@media (prefers-reduced-motion: reduce){
+  *{transition:none!important;animation:none!important}
+}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">
-    <div class="logo">C</div>
-    <h1>Clip<span>App</span></h1>
-    <span id="hdrTier" class="pill hidden"></span>
+    <div class="app-icon" aria-hidden="true">C</div>
+    <h1>ClipApp</h1>
+    <span id="hdrTier" class="tier-pill hidden"></span>
   </div>
-  <div class="hdr-actions">
+  <nav aria-label="Window Actions">
     <button id="btnSettings" class="hidden">Settings</button>
-  </div>
+  </nav>
 </header>
 
 <main>
-  <div id="toast" class="banner hidden"></div>
+  <div id="toast" class="banner hidden" role="status" aria-live="polite"></div>
 
   <!-- SETUP -->
-  <section id="setup" class="hidden">
+  <section id="setup" class="hidden" aria-labelledby="setupHeading">
     <div class="card">
-      <h2>Welcome! Let's get your PC ready</h2>
-      <p class="muted">ClipApp checked your hardware and picked the models that run best on it. This download happens once.</p>
+      <h2 id="setupHeading">Get Your Computer Ready</h2>
+      <p class="sub">ClipApp checked your hardware and selected models that run smoothly locally. Downloads happen once.</p>
       <div class="stats" id="hw"></div>
-      <div id="tiers"></div>
-      <div class="row" style="margin-top:16px;align-items:center">
-        <button class="primary" id="btnInstall">Install and continue</button>
+      <div id="tiers" role="radiogroup" aria-label="Quality Level"></div>
+      <div class="row" style="margin-top:18px;align-items:center">
+        <button class="primary" id="btnInstall">Install and Continue</button>
+        <button id="btnCancelSetup" class="ghost hidden">Back to Settings</button>
         <span class="muted small" id="dlsize"></span>
       </div>
       <div id="setupProgress" class="hidden">
         <div class="bar"><div id="setupBar"></div></div>
-        <div class="muted small" id="setupMsg"></div>
+        <div class="muted small num" id="setupMsg"></div>
       </div>
       <div id="setupErr" class="banner err hidden" style="margin-top:12px;margin-bottom:0"></div>
     </div>
   </section>
 
-  <!-- MAIN -->
-  <section id="home" class="hidden">
+  <!-- MAIN WORKSPACE -->
+  <section id="home" class="hidden" aria-labelledby="homeHeading">
     <div class="card">
-      <div class="between">
-        <div>
-          <h2>Make clips from a video</h2>
-          <p class="muted" style="margin:0 0 14px">Paste a YouTube or Kick link, or pick a local video file.</p>
-        </div>
-      </div>
+      <h2 id="homeHeading">Create Vertical Clips</h2>
+      <p class="sub">Paste a YouTube or Kick link, or choose a local video file.</p>
 
       <div class="row">
         <div class="grow">
-          <label class="lbl" for="source">Video link or file path</label>
+          <label class="lbl" for="source">Video Link or File Path</label>
           <input type="text" id="source" placeholder="https://www.youtube.com/watch?v=... or C:\Videos\podcast.mp4">
         </div>
         <button id="btnBrowse" class="hidden">Browse…</button>
@@ -185,76 +264,76 @@ summary:hover{color:var(--text)}
 
       <div class="row" style="margin-top:12px">
         <div class="grow">
-          <label class="lbl" for="focus">Moment focus (optional)</label>
-          <input type="text" id="focus" placeholder="e.g. AI, startups, funny stories, practical tips" maxlength="200">
+          <label class="lbl" for="focus">Moment Focus (Optional)</label>
+          <input type="text" id="focus" placeholder="e.g. startups, practical tips, funny stories" maxlength="200">
         </div>
-        <div style="width:120px">
-          <label class="lbl" for="clips">Clips</label>
+        <div style="width:115px">
+          <label class="lbl" for="clips">Clip Count</label>
           <input type="number" id="clips" min="1" max="10" value="3">
         </div>
       </div>
 
       <div style="margin-top:14px">
-        <label class="lbl">Vertical layout (9:16)</label>
-        <div class="layout-grid" id="layoutGrid">
-          <button type="button" class="lcard sel" data-layout="fit">
-            <div class="lpreview fit"></div>
-            <div><b>Full video</b><span>Blurred or black fill</span></div>
+        <label class="lbl">Vertical Layout (9:16)</label>
+        <div class="layout-grid" id="layoutGrid" role="radiogroup" aria-label="Vertical Layout">
+          <button type="button" class="lcard sel" data-layout="fit" aria-pressed="true">
+            <div class="lpreview fit" aria-hidden="true"></div>
+            <div><b>Full Video</b><span>Blurred or black fill</span></div>
           </button>
-          <button type="button" class="lcard" data-layout="stack">
-            <div class="lpreview stack"></div>
-            <div><b>Facecam + game</b><span>Split top &amp; bottom</span></div>
+          <button type="button" class="lcard" data-layout="stack" aria-pressed="false">
+            <div class="lpreview stack" aria-hidden="true"></div>
+            <div><b>Facecam + Game</b><span>Split top and bottom</span></div>
           </button>
-          <button type="button" class="lcard" data-layout="center">
-            <div class="lpreview center"></div>
-            <div><b>Center crop</b><span>Zoomed to speaker</span></div>
+          <button type="button" class="lcard" data-layout="center" aria-pressed="false">
+            <div class="lpreview center" aria-hidden="true"></div>
+            <div><b>Center Crop</b><span>Zoomed to speaker</span></div>
           </button>
         </div>
         <input type="hidden" id="layout" value="fit">
       </div>
 
       <details>
-        <summary>More options (lengths, captions, facecam, glossary)</summary>
+        <summary>Advanced Options</summary>
         <div class="opts">
           <div id="bgWrap">
             <label class="lbl" for="bg">Background</label>
             <select id="bg"><option value="blur">Blurred</option><option value="black">Black</option></select>
           </div>
-          <div><label class="lbl" for="min_len">Min length (sec)</label><input type="number" id="min_len" value="20" min="8" max="90"></div>
-          <div><label class="lbl" for="max_len">Max length (sec)</label><input type="number" id="max_len" value="60" min="15" max="180"></div>
-          <div><label class="lbl" for="words_per_line">Words / caption</label><input type="number" id="words_per_line" value="3" min="1" max="6"></div>
-          <div class="camopt hidden"><label class="lbl" for="cam">Facecam corner</label>
-            <select id="cam"><option value="br">Bottom right</option><option value="bl">Bottom left</option><option value="tr">Top right</option><option value="tl">Top left</option></select>
+          <div><label class="lbl" for="min_len">Min Length (sec)</label><input type="number" id="min_len" value="20" min="8" max="90"></div>
+          <div><label class="lbl" for="max_len">Max Length (sec)</label><input type="number" id="max_len" value="60" min="15" max="180"></div>
+          <div><label class="lbl" for="words_per_line">Words per Caption</label><input type="number" id="words_per_line" value="3" min="1" max="6"></div>
+          <div class="camopt hidden"><label class="lbl" for="cam">Facecam Corner</label>
+            <select id="cam"><option value="br">Bottom Right</option><option value="bl">Bottom Left</option><option value="tr">Top Right</option><option value="tl">Top Left</option></select>
           </div>
-          <div class="camopt hidden"><label class="lbl" for="cam_w">Cam width (%)</label><input type="number" id="cam_w" value="25" min="10" max="60"></div>
-          <div class="camopt hidden"><label class="lbl" for="cam_h">Cam height (%)</label><input type="number" id="cam_h" value="25" min="10" max="60"></div>
-          <div style="grid-column:span 2"><label class="lbl" for="glossary">Names &amp; keywords (improves spelling)</label><input type="text" id="glossary" placeholder="e.g. Ollama, Kubernetes, Dr. Smith" maxlength="400"></div>
-          <div><label class="lbl" for="cta">End text (last 2s)</label><input type="text" id="cta" placeholder="e.g. Follow for more" maxlength="60"></div>
+          <div class="camopt hidden"><label class="lbl" for="cam_w">Cam Width (%)</label><input type="number" id="cam_w" value="25" min="10" max="60"></div>
+          <div class="camopt hidden"><label class="lbl" for="cam_h">Cam Height (%)</label><input type="number" id="cam_h" value="25" min="10" max="60"></div>
+          <div style="grid-column:span 2"><label class="lbl" for="glossary">Names &amp; Keywords (Spelling Aid)</label><input type="text" id="glossary" placeholder="e.g. Ollama, Kubernetes, Dr. Smith" maxlength="400"></div>
+          <div><label class="lbl" for="cta">End Text (Last 2s)</label><input type="text" id="cta" placeholder="e.g. Follow for more" maxlength="60"></div>
           <label class="check"><input type="checkbox" id="trim_silence" checked> Cut dead air</label>
           <label class="check"><input type="checkbox" id="subs" checked> Word captions</label>
           <label class="check"><input type="checkbox" id="bar" checked> Progress bar</label>
         </div>
       </details>
 
-      <div class="between" style="margin-top:16px">
-        <span class="notice" style="margin:0">Everything runs locally. Only process videos you have permission to use.</span>
-        <button class="primary" id="btnStart">Make clips</button>
+      <div class="between" style="margin-top:18px">
+        <span class="muted small">Runs locally on your PC. Only clip videos you have permission to use.</span>
+        <button class="primary" id="btnStart">Make Clips</button>
       </div>
     </div>
 
     <!-- JOB PROGRESS & RESULTS -->
-    <div id="jobCard" class="card hidden">
+    <div id="jobCard" class="card hidden" aria-live="polite">
       <div class="between">
-        <h2 id="jobTitle">Working…</h2>
-        <span class="pill" id="jobMeta">0% · 0:00</span>
+        <h2 id="jobTitle">Processing…</h2>
+        <span class="tier-pill num" id="jobMeta">0% · 0:00</span>
       </div>
 
       <div class="stepper" id="stepper">
-        <div class="step" data-s="download">1. Download</div>
-        <div class="step" data-s="transcribe">2. Transcribe</div>
-        <div class="step" data-s="analyze">3. Analyze</div>
-        <div class="step" data-s="pick">4. AI Pick</div>
-        <div class="step" data-s="render">5. Render</div>
+        <div class="step" data-s="download"><span>1. Download</span></div>
+        <div class="step" data-s="transcribe"><span>2. Transcribe</span></div>
+        <div class="step" data-s="analyze"><span>3. Analyze</span></div>
+        <div class="step" data-s="pick"><span>4. AI Pick</span></div>
+        <div class="step" data-s="render"><span>5. Render</span></div>
       </div>
 
       <div class="bar"><div id="jobBar"></div></div>
@@ -264,20 +343,20 @@ summary:hover{color:var(--text)}
       </div>
 
       <details id="logWrap" style="margin-top:10px;padding-top:8px">
-        <summary class="small">Activity log</summary>
+        <summary class="small">Activity Log</summary>
         <div id="jobLogs" class="logbox">Waiting for output…</div>
       </details>
 
       <div id="jobErr" class="banner err hidden" style="margin-top:12px;margin-bottom:0;white-space:pre-wrap"></div>
 
-      <div id="results" class="hidden" style="margin-top:16px;border-top:1px solid var(--line);padding-top:16px">
+      <div id="results" class="hidden" style="margin-top:18px;border-top:1px solid var(--sep);padding-top:18px">
         <div class="between">
           <div>
-            <h3 style="margin:0;color:var(--text)">Generated Clips</h3>
-            <span class="muted small">Saved with <b>upload_info.txt</b> and <b>clips.json</b>.</span>
+            <h3 style="margin:0;color:var(--ink)">Generated Clips</h3>
+            <span class="muted small">Saved alongside <b>upload_info.txt</b> and <b>clips.json</b>.</span>
           </div>
           <div class="row">
-            <button id="btnFolder">Open folder</button>
+            <button id="btnFolder">Open Folder</button>
             <button class="primary" id="btnStudio">Upload on YouTube Studio</button>
           </div>
         </div>
@@ -287,27 +366,27 @@ summary:hover{color:var(--text)}
   </section>
 
   <!-- SETTINGS -->
-  <section id="settings" class="hidden">
+  <section id="settings" class="hidden" aria-labelledby="settingsHeading">
     <div class="card">
-      <h2>Settings</h2>
-      <p class="muted">Configure where clips are saved and your local model quality level.</p>
-      <label class="lbl" for="outdir">Output folder</label>
+      <h2 id="settingsHeading">Settings</h2>
+      <p class="sub">Choose where finished clips are saved and manage your local model tier.</p>
+      <label class="lbl" for="outdir">Output Folder</label>
       <div class="row">
         <div class="grow"><input type="text" id="outdir"></div>
-        <button id="btnSaveDir">Save folder</button>
+        <button id="btnSaveDir">Save Folder</button>
       </div>
-      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--line)">
+      <div style="margin-top:20px;padding-top:18px;border-top:1px solid var(--sep)">
         <div class="between">
           <div>
-            <label class="lbl" style="margin-bottom:2px">Quality level</label>
+            <label class="lbl" style="margin-bottom:2px">Quality Level</label>
             <b id="curTier"></b>
           </div>
-          <button id="btnChangeTier">Change quality level…</button>
+          <button id="btnChangeTier">Change Quality Level…</button>
         </div>
       </div>
       <div class="between" style="margin-top:24px">
-        <span class="notice" id="ver" style="margin:0"></span>
-        <button id="btnBack" class="primary">Back to workspace</button>
+        <span class="muted small" id="ver"></span>
+        <button id="btnBack" class="primary">Back to Workspace</button>
       </div>
     </div>
   </section>
@@ -319,10 +398,16 @@ const show = (id, on=true) => $(id).classList.toggle('hidden', !on);
 const esc = t => String(t||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const fmt = s => Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');
 
-let SYS = null, chosenTier = null, jobId = null, timer = null, lastClips = [];
-const STAGES = ['download','transcribe','analyze','pick','render'];
+let SYS = null, chosenTier = null, jobId = null, timer = null, lastClips = [], curView = 'home';
+const STAGES = [
+  ['download','1. Download'],
+  ['transcribe','2. Transcribe'],
+  ['analyze','3. Analyze'],
+  ['pick','4. AI Pick'],
+  ['render','5. Render'],
+];
 
-function notify(msg, type='info'){
+function notify(msg, type='ok'){
   const el = $('toast');
   if(!msg){ el.classList.add('hidden'); return; }
   el.className = 'banner ' + type;
@@ -341,17 +426,19 @@ async function api(path, body){
 }
 
 function view(name){
+  curView = name;
   ['setup','home','settings'].forEach(v => show(v, v===name));
   show('btnSettings', name==='home');
 }
 
 function renderSetup(){
+  show('btnCancelSetup', !!(SYS && SYS.ready));
   const h = SYS.hardware;
   $('hw').innerHTML = `
     <div class="stat"><span>Memory</span><b>${h.ram_gb} GB</b></div>
     <div class="stat"><span>Processor</span><b>${h.cpu_cores} ${h.cpu_cores===1?'core':'cores'}</b></div>
     <div class="stat"><span>Graphics</span><b>${h.gpu_name ? esc(h.gpu_name)+' ('+h.vram_gb+' GB)' : 'CPU only'}</b></div>
-    <div class="stat"><span>Free disk</span><b>${h.disk_free_gb} GB</b></div>`;
+    <div class="stat"><span>Free Disk</span><b>${h.disk_free_gb} GB</b></div>`;
   chosenTier = chosenTier || SYS.recommended;
   $('tiers').innerHTML = SYS.tiers.map(t => `
     <label class="tier ${t.key===chosenTier?'sel':''}" data-k="${t.key}">
@@ -365,7 +452,7 @@ function renderSetup(){
     </label>`).join('');
   document.querySelectorAll('.tier').forEach(el => el.onclick = () => { chosenTier = el.dataset.k; renderSetup(); });
   const t = SYS.tiers.find(x => x.key===chosenTier);
-  $('dlsize').textContent = t ? `~${t.download_mb>=1000?(t.download_mb/1000).toFixed(1)+' GB':t.download_mb+' MB'} will be downloaded.` : '';
+  $('dlsize').textContent = t ? `~${t.download_mb>=1000?(t.download_mb/1000).toFixed(1)+' GB':t.download_mb+' MB'} download` : '';
 }
 
 async function startSetup(){
@@ -380,13 +467,17 @@ async function startSetup(){
       $('setupMsg').textContent = s.message;
       if(s.error){ clearInterval(poll); $('setupErr').textContent = s.error; show('setupErr'); $('btnInstall').disabled=false; $('btnInstall').textContent='Retry'; }
       if(s.done){ clearInterval(poll); await boot(); }
-    } catch(e) { /* keep polling on transient error */ }
+    } catch(e) {}
   }, 700);
 }
 
 function setLayout(val){
   $('layout').value = val;
-  document.querySelectorAll('#layoutGrid .lcard').forEach(c => c.classList.toggle('sel', c.dataset.layout === val));
+  document.querySelectorAll('#layoutGrid .lcard').forEach(c => {
+    const on = c.dataset.layout === val;
+    c.classList.toggle('sel', on);
+    c.setAttribute('aria-pressed', String(on));
+  });
   const stack = val === 'stack';
   document.querySelectorAll('.camopt').forEach(e => e.classList.toggle('hidden', !stack));
   show('bgWrap', val === 'fit');
@@ -394,15 +485,18 @@ function setLayout(val){
 document.querySelectorAll('#layoutGrid .lcard').forEach(c => c.onclick = () => setLayout(c.dataset.layout));
 
 function updateStepper(stage, status){
-  const idx = status === 'done' ? STAGES.length : STAGES.indexOf(stage);
+  const idx = status === 'done' ? STAGES.length : STAGES.findIndex(s => s[0] === stage);
   document.querySelectorAll('#stepper .step').forEach((el, i) => {
-    el.classList.toggle('done', i < idx || status === 'done');
-    el.classList.toggle('active', i === idx && status !== 'done');
+    const isDone = i < idx || status === 'done';
+    const isAct = i === idx && status !== 'done';
+    el.classList.toggle('done', isDone);
+    el.classList.toggle('active', isAct);
+    el.textContent = (isDone ? '✓ ' : isAct ? '● ' : '') + STAGES[i][1];
   });
 }
 
 function renderJobState(j){
-  $('jobTitle').textContent = j.title || 'Working…';
+  $('jobTitle').textContent = j.title || 'Processing…';
   $('jobBar').style.width = (j.progress*100)+'%';
   $('jobMsg').textContent = j.message || '';
   $('jobMeta').textContent = `${Math.round((j.progress||0)*100)}% · ${fmt(j.elapsed||0)}`;
@@ -419,7 +513,7 @@ async function startJob(){
   const source = $('source').value.trim();
   if(!source) return notify('Paste a video link or choose a local file first.', 'err');
   const minLen = +$('min_len').value, maxLen = +$('max_len').value;
-  if(maxLen <= minLen) return notify('Max length must be greater than min length.', 'err');
+  if(maxLen <= minLen) return notify('Maximum length must be longer than minimum length.', 'err');
   const body = {
     source, layout:$('layout').value, bg:$('bg').value, clips:+$('clips').value,
     min_len:minLen, max_len:maxLen, words_per_line:+$('words_per_line').value,
@@ -451,7 +545,7 @@ function watch(id){
       if(j.status==='done'){ clearInterval(timer); $('btnStart').disabled=false; finish(j); }
       else if(j.status==='error'){ clearInterval(timer); $('btnStart').disabled=false; $('jobErr').textContent = j.error; show('jobErr'); show('btnCancel', false); }
       else if(j.status==='cancelled'){ clearInterval(timer); $('btnStart').disabled=false; show('btnCancel', false); $('jobMsg').textContent='Cancelled'; }
-    } catch(e) { /* transient poll failure */ }
+    } catch(e) {}
   };
   tick();
   timer = setInterval(tick, 900);
@@ -465,16 +559,16 @@ function finish(j){
       <video controls preload="metadata" src="/files/${encodeURI(c.file)}"></video>
       <div class="info">
         <div class="meta">
-          <span>${fmt(c.start)} – ${fmt(c.end)} (${Math.round(c.end-c.start)}s)</span>
-          <span class="badge subtle">${c.source==='ai'?'AI pick':'Auto pick'}</span>
+          <span class="num">${fmt(c.start)} – ${fmt(c.end)} (${Math.round(c.end-c.start)}s)</span>
+          <span class="badge subtle">${c.source==='ai'?'AI Pick':'Auto Pick'}</span>
         </div>
         <div class="t">${esc(c.title)}</div>
         <div class="hook"><b>Hook:</b> ${esc(c.hook)}</div>
         <div class="desc">${esc(c.description)}</div>
         <div class="btns">
-          <button data-copy="title" data-i="${i}">Copy title</button>
-          <button data-copy="description" data-i="${i}">Copy desc</button>
-          <button data-copy="tags" data-i="${i}">Copy tags</button>
+          <button data-copy="title" data-i="${i}">Copy Title</button>
+          <button data-copy="description" data-i="${i}">Copy Desc</button>
+          <button data-copy="tags" data-i="${i}">Copy Tags</button>
         </div>
       </div>
     </div>`).join('');
@@ -484,7 +578,7 @@ function finish(j){
 async function copyText(text, btn){
   try { await navigator.clipboard.writeText(text); }
   catch(e){ const ta=document.createElement('textarea'); ta.value=text; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); }
-  const old = btn.textContent; btn.textContent = 'Copied!'; setTimeout(()=>btn.textContent=old, 1200);
+  const old = btn.textContent; btn.textContent = 'Copied'; setTimeout(()=>btn.textContent=old, 1200);
 }
 $('grid').addEventListener('click', e => {
   const b = e.target.closest('button[data-copy]'); if(!b) return;
@@ -496,10 +590,10 @@ async function boot(){
   if(!SYS.ready){ renderSetup(); view('setup'); return; }
   const tierObj = SYS.tiers.find(t => t.key===SYS.tier);
   $('curTier').textContent = tierObj ? tierObj.label : SYS.tier;
-  $('hdrTier').textContent = (tierObj ? tierObj.label : SYS.tier) + ' tier';
+  $('hdrTier').textContent = (tierObj ? tierObj.label : SYS.tier) + ' Tier';
   show('hdrTier');
   $('outdir').value = SYS.output_dir;
-  $('ver').textContent = 'ClipApp v' + SYS.version;
+  $('ver').textContent = 'ClipApp ' + SYS.version;
   setLayout($('layout').value);
   view('home');
 
@@ -514,6 +608,7 @@ async function boot(){
 }
 
 $('btnInstall').onclick = startSetup;
+$('btnCancelSetup').onclick = () => view('settings');
 $('btnStart').onclick = startJob;
 $('btnCancel').onclick = async () => {
   if(!jobId) return;
@@ -530,11 +625,17 @@ $('btnSaveDir').onclick = async () => {
 $('btnChangeTier').onclick = () => {
   chosenTier = SYS.tier;
   $('btnInstall').disabled = false;
-  $('btnInstall').textContent = 'Install and continue';
+  $('btnInstall').textContent = 'Install and Continue';
   show('setupProgress', false);
   renderSetup();
   view('setup');
 };
+document.addEventListener('keydown', e => {
+  if(e.key === 'Escape'){
+    if(curView === 'settings') view('home');
+    else if(curView === 'setup' && SYS && SYS.ready) view('settings');
+  }
+});
 window.addEventListener('pywebviewready', () => {
   show('btnBrowse');
   $('btnBrowse').onclick = async () => {

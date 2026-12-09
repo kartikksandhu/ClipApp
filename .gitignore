@@ -1,5 +1,6 @@
 .venv/
 dist/
+dist_out/
 Output/
 build/work/
 tools/*.exe

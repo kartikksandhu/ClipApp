@@ -11,7 +11,12 @@ function Run($label, [scriptblock]$cmd) {
     if ($LASTEXITCODE -ne 0) { Write-Host "FAILED: $label (exit code $LASTEXITCODE)" -ForegroundColor Red; exit 1 }
 }
 
-Run "Create virtual environment" { py -m venv .venv }
+$py = (Get-Command python -ErrorAction SilentlyContinue).Source
+if ($py) {
+    Run "Create virtual environment" { & $py -m venv .venv }
+} else {
+    Run "Create virtual environment" { py -m venv .venv }
+}
 Run "Upgrade pip"                { .\.venv\Scripts\python -m pip install --upgrade pip }
 Run "Install dependencies"       { .\.venv\Scripts\python -m pip install -r requirements-dev.txt }
 Run "Download ffmpeg and yt-dlp" { powershell -ExecutionPolicy Bypass -File "$PSScriptRoot\fetch_tools.ps1" }

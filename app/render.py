@@ -173,7 +173,7 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     dur = (end + TAIL) - s0
     if dur <= 1:
         raise ValueError("Clip is too short")
-    audio = has_audio(src)
+    audio = opts["has_audio"] if "has_audio" in opts else has_audio(src)
 
     rel = []
     for w in words:
@@ -211,9 +211,9 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
         tail = f"[s]{post}[v]"
     fc = pre_graph(ivs, audio) + layout + tail
     maps = ["-map", "[v]"]
-    if audio:   # gentle voice clean-up, levelled to the Shorts standard (-14 LUFS)
+    if audio:   # fast voice clean-up and dynamic loudness levelling
         fc += (f";[ac]highpass=f=70,acompressor=threshold=0.125:ratio=3:attack=5:release=80,"
-               f"loudnorm=I=-14:TP=-1.5:LRA=11,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]")
+               f"dynaudnorm=f=150:g=15:p=0.9:m=10,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]")
         maps += ["-map", "[aout]"]
 
     cmd = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",

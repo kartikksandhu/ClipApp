@@ -11,7 +11,7 @@ No accounts, no subscription, no cloud. Your videos never leave your computer.
 </p>
 
 > **Status: beta (v0.2).** It works, but it is young. Please report problems in [Issues](../../issues).
-> Windows 10/11 (64-bit) only. Looking for the manual Docker + n8n setup that also uploads to YouTube automatically? See [the n8n version](https://github.com/YOUR-USERNAME/YOUR-N8N-REPO).
+> Windows 10/11 (64-bit) only. Looking for the manual Docker + n8n setup that also uploads to YouTube automatically? See [the n8n version](https://github.com/kartikksandhu/LClipping).
 
 ## Download
 

@@ -143,12 +143,13 @@ def cancellable(fn):
         _tls.cancelled = prev
 
 
-def chat_json(model: str, system: str, user: str, num_ctx: int, timeout: int = 900, temperature: float = 0.3):
+def chat_json(model: str, system: str, user: str, num_ctx: int, timeout: int = 900,
+              temperature: float = 0.3, num_predict: int = 700):
     cancelled = getattr(_tls, "cancelled", None)
     body = {
         "model": model, "stream": True, "think": False, "format": "json",
         "keep_alive": "10m",
-        "options": {"temperature": temperature, "num_ctx": num_ctx},
+        "options": {"temperature": temperature, "num_ctx": num_ctx, "num_predict": num_predict},
         "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
     }
     chunks = []

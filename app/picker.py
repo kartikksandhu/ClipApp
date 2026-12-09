@@ -185,7 +185,7 @@ TRANSCRIPT:
 
 
 def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", uploader="",
-             progress=lambda f, m: None, cancelled=lambda: False):
+             progress=lambda f, m: None, cancelled=lambda: False, n: int = 3):
     overlap = max(30, tier.chunk_seconds // 7)
     windows = make_windows(segs, tier.chunk_seconds, overlap)
     # Only spend AI time on the most promising windows (big speed-up on weaker PCs)
@@ -195,6 +195,8 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
         ranked.append((best, idx))
     keep = sorted(idx for _, idx in sorted(ranked, reverse=True)[:tier.max_llm_chunks])
     per = 3 if tier.key == "basic" else 4
+    ctx = min(tier.num_ctx, 4096) or 4096
+    min_chunks = min(len(keep), max(2, n))
     found = []
     for k, idx in enumerate(keep):
         if cancelled():
@@ -204,7 +206,7 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
             with ollama_mgr.cancellable(cancelled):
                 data = ollama_mgr.chat_json(tier.llm, SYSTEM,
                                             prompt_a(windows[idx], per, min_len, max_len, focus, video_title, uploader),
-                                            tier.num_ctx)
+                                            ctx)
         except ollama_mgr.Cancelled:
             raise
         except Exception:
@@ -230,6 +232,11 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
                 score += 0.3
             sn.update(score=round(score, 3), source="ai")
             found.append(sn)
+        # Early exit once we have inspected the top chunks and already have enough strong non-overlapping clips
+        if k + 1 >= min_chunks:
+            strong = _dedupe([c for c in found if c["score"] >= 8.0], n)
+            if len(strong) >= n:
+                break
     return found
 
 
@@ -240,7 +247,7 @@ def pick_clips(segs, energy, tier, n, min_len, max_len, focus="", video_title=""
     if tier.llm:
         try:
             ollama_mgr.ensure_running()
-            ai = llm_pick(segs, energy, tier, min_len, max_len, focus, video_title, uploader, progress, cancelled)
+            ai = llm_pick(segs, energy, tier, min_len, max_len, focus, video_title, uploader, progress, cancelled, n=n)
         except ollama_mgr.Cancelled:
             raise
         except Exception:
