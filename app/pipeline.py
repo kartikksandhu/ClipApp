@@ -519,13 +519,14 @@ def run_job(job):
             translated_words = {}
             if translate_to and translate_to != "English" and o.get("subs", True) and llm_model:
                 wpl = int(o.get("words_per_line", 3))
-                for k, c in enumerate(picks, 1):
-                    job.check()
-                    job.set("pick", 0.71, f"Translating captions {k} of {len(picks)} ({translate_to})...")
-                    translated_words[k] = translate.translate_clip_words(
-                        words, c["start"], c["end"], wpl, translate_to, tier,
-                        cancelled=lambda: job.cancelled, model_override=llm_model,
-                    )
+                job.check()
+                job.set("pick", 0.71, f"Translating captions for {len(picks)} clip(s) ({translate_to})...")
+                translated_words = translate.translate_all_clips_words(
+                    words,
+                    [(k, c["start"], c["end"]) for k, c in enumerate(picks, 1)],
+                    wpl, translate_to, tier,
+                    cancelled=lambda: job.cancelled, model_override=llm_model,
+                )
         finally:
             if llm_model:
                 ollama_mgr.unload(llm_model)    # free the memory before the video editing starts

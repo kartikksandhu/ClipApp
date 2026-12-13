@@ -527,7 +527,7 @@ def test_subtitle_translation_hindi_spanish_and_english(monkeypatch, home, sampl
 
     seen_num_ctx = []
 
-    def fake_chat_json(model, system, user, num_ctx, **kw):
+    def fake_chat_json(model, system, user, num_ctx, timeout=900, temperature=0.3, num_predict=700, format_schema=None):
         seen_num_ctx.append(num_ctx)
         if "Hinglish" in system:
             return {"lines": ["Namaste duniya aaj"]}
@@ -555,6 +555,25 @@ def test_subtitle_translation_hindi_spanish_and_english(monkeypatch, home, sampl
     ass_es = render.make_ass(es_words, 1320, "Hola", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(es_words, "Hola", "Spanish"))
     assert "Style: Sub,Montserrat," in ass_es
     assert "HOLA MUNDO HOY" in ass_es
+
+    # Cross-clip batching translates multiple clips in a single Ollama call
+    batch_calls = []
+
+    def fake_multi_chat(model, system, user, num_ctx, timeout=900, temperature=0.3, num_predict=700, format_schema=None):
+        batch_calls.append(user)
+        return {"lines": ["Pehla clip line", "Doosra clip line"]}
+
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_multi_chat)
+    two_clips = [
+        {"word": "First", "start": 0.5, "end": 1.0},
+        {"word": "clip.", "start": 1.0, "end": 1.5},
+        {"word": "Second", "start": 10.5, "end": 11.0},
+        {"word": "clip.", "start": 11.0, "end": 11.6},
+    ]
+    batched = translate.translate_all_clips_words(two_clips, [(1, 0.0, 3.0), (2, 10.0, 13.0)], 3, "Hinglish", tier)
+    assert len(batch_calls) == 1
+    assert batched[1][0]["word"] == "Pehla clip line" and batched[1][0]["start"] == 0.5
+    assert batched[2][0]["word"] == "Doosra clip line" and batched[2][0]["start"] == 10.5
 
     # Real ffmpeg render with Hindi & Spanish subtitles
     work = tmp_path / "tr_work"
@@ -688,14 +707,14 @@ def test_face_tracker_hooks_ducking_and_diagnostics(monkeypatch, home, sample_vi
     seen_calls = []
     monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: "qwen3.5:4b")
 
-    def fake_chat(model, sys_p, user_p, num_ctx, **kw):
-        seen_calls.append(kw)
+    def fake_chat(model, sys_p, user_p, num_ctx, timeout=900, temperature=0.3, num_predict=700, format_schema=None):
+        seen_calls.append({"temperature": temperature, "format_schema": format_schema})
         return {"title": "Small teams ship faster", "hook": "More people, slower team?",
                 "description": "Line 1.\nLine 2.", "hashtags": ["teams"], "tags": ["teams"]}
 
     monkeypatch.setattr(ollama_mgr, "chat_json", fake_chat)
     res_ex = metadata.write(hardware.TIERS["standard"], "Teams break at scale. Adding people slows everything.")
-    assert seen_calls and seen_calls[0].get("schema") is metadata._SCHEMA and seen_calls[0].get("temperature") == 0.4
+    assert seen_calls and seen_calls[0].get("format_schema") is metadata._SCHEMA and seen_calls[0].get("temperature") == 0.4
     assert res_ex["hook"] != "More people, slower team?"  # copied example rejected -> fallback clause
 
     res_filler = metadata.finalize({"title": "Why code reviews stall", "hook": "Here is why this matters"},

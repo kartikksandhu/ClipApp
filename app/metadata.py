@@ -152,7 +152,7 @@ def write(tier, excerpt: str, title: str = "", uploader: str = "", focus: str = 
         try:
             with ollama_mgr.cancellable(cancelled):
                 r = ollama_mgr.chat_json(model, SYSTEM_B, build_prompt(excerpt[:6000], title, uploader, focus),
-                                         ollama_mgr.effective_num_ctx(tier), temperature=0.4, schema=_SCHEMA) or {}
+                                         ollama_mgr.effective_num_ctx(tier), temperature=0.4, format_schema=_SCHEMA) or {}
         except ollama_mgr.Cancelled:
             raise
         except Exception:
