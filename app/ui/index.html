@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ClipApp</title>
-<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%230071E3' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='1.5' width='8' height='13' rx='1.8'/%3E%3Cpath d='M4 5.5h8M4 10.5h8'/%3E%3C/svg%3E">
+<link rel="icon" type="image/png" href="/logo.png">
 <style>
 :root{
   --bg:#111214;
@@ -120,9 +120,8 @@ body{
 
 .toolbar-left{display:flex;align-items:center;gap:10px;min-width:0}
 .app-mark{
-  width:26px;height:26px;border-radius:7px;flex-shrink:0;
-  background:var(--surface-2);border:1px solid var(--sep-strong);
-  display:grid;place-items:center;color:var(--ink);
+  width:26px;height:26px;flex-shrink:0;
+  display:grid;place-items:center;
 }
 .app-name{font-size:13.5px;font-weight:700;letter-spacing:-.01em}
 .toolbar-sep{width:1px;height:14px;background:var(--sep-strong);flex-shrink:0}
@@ -391,6 +390,8 @@ label.field-lbl{
 .lthumb.center{background:linear-gradient(180deg,var(--ink-2),#2d3342)}
 .lthumb.zoom{justify-content:center;align-items:center;background:linear-gradient(155deg,#2d3342,#16181f)}
 .lthumb.zoom::after{content:"";width:100%;height:26px;background:var(--ink-2);opacity:.88}
+.lthumb.split2::before{content:"";width:100%;height:50%;background:var(--ink-2);opacity:.88}
+.lthumb.split2::after{content:"";width:100%;height:50%;background:#3a4256;border-top:1px solid rgba(255,255,255,.25)}
 .lcard-title{font-size:12px;font-weight:600;color:var(--ink);line-height:1.2}
 .lcard-sub{font-size:11px;color:var(--ink-3);line-height:1.2}
 
@@ -700,7 +701,7 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   flex:1;min-height:0;
   display:grid;grid-template-columns:minmax(220px, 280px) 1fr;gap:16px;align-items:start;
 }
-@media (max-width:740px){
+@media (max-width:1060px){
   .review-split{grid-template-columns:1fr}
 }
 
@@ -817,10 +818,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
 <header class="toolbar">
   <div class="toolbar-left">
     <div class="app-mark" aria-hidden="true">
-      <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
-        <rect x="4" y="1.5" width="8" height="13" rx="1.8"/>
-        <path d="M4 5.5h8M4 10.5h8"/>
-      </svg>
+      <img src="/logo.png" alt="" width="26" height="26" style="display:block;width:26px;height:26px">
     </div>
     <span class="app-name">ClipApp</span>
     <span class="toolbar-sep" aria-hidden="true"></span>
@@ -889,7 +887,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         </div>
         <div class="source-meta">
           <span id="sourceTypeChip" class="source-chip">Ready for link or file</span>
-          <span class="subtle">1 per line for batch · Playlists OK</span>
+          <span class="subtle" id="sourceMetaHint">1 per line for batch · Playlists OK</span>
         </div>
       </div>
 
@@ -905,7 +903,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <div class="grid-3">
           <div>
             <label class="field-lbl" for="clips">Clips</label>
-            <input type="number" id="clips" class="num" min="1" max="10" value="3">
+            <input type="number" id="clips" class="num" min="1" max="20" value="3">
           </div>
           <div>
             <label class="field-lbl" for="min_len">Min (sec)</label>
@@ -947,6 +945,11 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
             <div class="lthumb zoom" aria-hidden="true"></div>
             <span class="lcard-title">Zoom Focus</span>
             <span class="lcard-sub">Larger + Blur</span>
+          </button>
+          <button type="button" class="lcard" data-layout="split2" aria-pressed="false">
+            <div class="lthumb split2" aria-hidden="true"></div>
+            <span class="lcard-title">2-Speaker Split</span>
+            <span class="lcard-sub">Top / Bottom</span>
           </button>
         </div>
         <input type="hidden" id="layout" value="fit">
@@ -1129,6 +1132,22 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
               <input type="hidden" id="words_per_line" value="3">
             </div>
 
+            <div id="translateWrap">
+              <label class="field-lbl" for="translate_to">
+                <span>Translate Subtitles</span>
+                <span class="subtle">Local only</span>
+              </label>
+              <select id="translate_to">
+                <option value="">Original (no translation)</option>
+                <option value="English">English (Whisper translate)</option>
+                <option value="Spanish">Spanish</option>
+                <option value="Hindi">Hindi</option>
+                <option value="French">French</option>
+                <option value="Portuguese">Portuguese</option>
+              </select>
+              <div id="translateHint" class="subtle hidden" style="margin-top:5px;font-size:11px;line-height:1.35"></div>
+            </div>
+
             <div>
               <label class="field-lbl" for="keywords">
                 <span>Highlight Keywords</span>
@@ -1191,6 +1210,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <button type="button" role="tab" id="tabTranscript" data-stage="transcript" aria-selected="false" class="hidden">Transcript</button>
       </div>
       <div class="stage-bar-right">
+        <button type="button" id="btnNewVideo" class="pill-btn hidden" title="Start clipping a new video">New Video</button>
         <button type="button" id="btnSafeZones" class="pill-btn" aria-pressed="false" title="Show YouTube Shorts, TikTok, and Reels UI safe zones">Safe Zones</button>
         <span id="stageStatusPill" class="muted num" style="font-size:12px">1080 × 1920 · 30 fps</span>
       </div>
@@ -1228,6 +1248,11 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
             <div class="pf-subject" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="3.2"/><path d="M4.5 16c1-3 3.2-4.4 5.5-4.4s4.5 1.4 5.5 4.4"/></svg>
             </div>
+          </div>
+
+          <div class="pf-stack hidden" id="pfSplit2">
+            <div class="pf-stack-cam" style="height:50%;background:linear-gradient(160deg,#333948,#202531);border-bottom:1px solid rgba(255,255,255,.18);display:grid;place-items:center;font-size:10px;color:var(--ink-2)">Speaker 1</div>
+            <div class="pf-stack-game" style="height:50%;display:grid;place-items:center;font-size:10px;color:var(--ink-2)">Speaker 2</div>
           </div>
 
           <div class="pf-progress" id="pfProgress"></div>
@@ -1385,6 +1410,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
                         <option value="stack">Facecam</option>
                         <option value="center">Center Crop</option>
                         <option value="zoom">Zoom Focus</option>
+                        <option value="split2">2-Speaker Split</option>
                       </select>
                     </div>
                     <div>
@@ -1408,6 +1434,17 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
                         <option value="bw">B&amp;W</option>
                       </select>
                     </div>
+                  </div>
+                  <div>
+                    <label class="field-lbl" for="reTranslate">Translate Subtitles</label>
+                    <select id="reTranslate">
+                      <option value="">Original (no translation)</option>
+                      <option value="English">English</option>
+                      <option value="Spanish">Spanish</option>
+                      <option value="Hindi">Hindi</option>
+                      <option value="French">French</option>
+                      <option value="Portuguese">Portuguese</option>
+                    </select>
                   </div>
                   <div>
                     <label class="field-lbl" for="reCaptions">
@@ -1473,8 +1510,14 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <div class="tr-toolbar">
           <input type="text" id="trSearch" placeholder="Search transcript words…" style="flex:1;min-width:180px">
           <span class="spec-pill num" id="trSelInfo">Click segments to select start &amp; end</span>
+          <button type="button" id="btnPreviewTrSel" disabled title="Play selected transcript range">Preview Selection</button>
           <input type="text" id="trCustomHook" placeholder="Optional hook" maxlength="80" style="width:180px">
           <button type="button" class="primary" id="btnMakeCustom" disabled>Create Clip from Selection</button>
+        </div>
+        <div id="trSnippetWrap" class="hidden" style="margin-bottom:8px;display:flex;align-items:center;gap:10px;padding:6px 10px;border:1px solid var(--sep);border-radius:var(--radius-sm);background:var(--surface-2)">
+          <video id="trSnippetVid" controls style="height:64px;border-radius:4px;background:#000"></video>
+          <span id="trSnippetLabel" class="subtle num" style="font-size:11.5px"></span>
+          <button type="button" id="btnCloseSnippet" class="ghost" style="margin-left:auto;min-height:24px;padding:2px 8px;font-size:11.5px">Hide Player</button>
         </div>
         <div id="trMissingNote" class="banner err hidden">Source video was cleaned up. Re-download to create new clips.</div>
         <div class="tr-list" id="trList"></div>
@@ -1663,8 +1706,32 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
     </div>
 
     <div class="sheet-ft" id="settingsFooter">
-      <span class="subtle num" id="ver" style="font-size:12px">ClipApp</span>
+      <div style="display:flex;align-items:center;gap:10px">
+        <span class="subtle num" id="ver" style="font-size:12px">ClipApp</span>
+        <button type="button" id="btnDiagnostics" class="ghost" style="min-height:26px;padding:3px 8px;font-size:11.5px">Diagnostics…</button>
+      </div>
       <button type="button" id="btnBack" class="primary">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= DIAGNOSTICS PREVIEW MODAL ================= -->
+<div id="diagModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="diagHeading">
+  <div class="sheet" style="max-width:560px">
+    <div class="sheet-hd">
+      <h2 id="diagHeading">System Diagnostics</h2>
+      <button type="button" id="btnCloseDiag" class="ghost icon-btn" aria-label="Close">
+        <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <div class="subtle" style="font-size:11.5px">Review before copying. Windows usernames, URL query strings, and OAuth secrets/tokens are redacted.</div>
+      <textarea id="diagText" readonly rows="14" style="font-family:var(--mono);font-size:11.5px;line-height:1.45;resize:vertical"></textarea>
+    </div>
+    <div class="sheet-ft">
+      <button type="button" id="btnOpenLogs" class="ghost" style="margin-right:auto">Open Logs Folder</button>
+      <button type="button" id="btnCloseDiag2">Close</button>
+      <button type="button" id="btnCopyDiag" class="primary">Copy to Clipboard</button>
     </div>
   </div>
 </div>
@@ -1736,7 +1803,17 @@ async function api(path, body) {
     body: JSON.stringify(body),
   });
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : 'Request failed');
+  if (!r.ok) {
+    let msg = 'Request failed';
+    if (typeof data.detail === 'string') msg = data.detail;
+    else if (Array.isArray(data.detail) && data.detail.length) {
+      msg = data.detail.map(e => {
+        const field = Array.isArray(e.loc) ? e.loc.filter(x => x !== 'body').join('.') : '';
+        return field ? `${field}: ${e.msg}` : (e.msg || 'Invalid input');
+      }).join('; ');
+    }
+    throw new Error(msg);
+  }
   return data;
 }
 
@@ -1866,6 +1943,39 @@ function updateSourceChip() {
   else if (/kick\.com/i.test(lines[0])) chip.textContent = 'Kick link detected';
   else if (/^https?:\/\//i.test(lines[0])) chip.textContent = 'Web video link';
   else chip.textContent = 'Local video file';
+  loadLocalFramePreview(lines.length === 1 && !/^https?:\/\//i.test(lines[0]) ? lines[0] : '');
+}
+
+let _previewFrameTimer = null;
+let _lastPreviewSrc = '';
+function applyPreviewFrameBg(url) {
+  ['pfFit', 'pfZoom', 'pfCenter'].forEach(id => {
+    const el = $(id);
+    if (!el) return;
+    el.style.backgroundImage = url ? `url("${url}")` : '';
+    el.style.backgroundSize = url ? 'cover' : '';
+    el.style.backgroundPosition = url ? 'center' : '';
+    const sub = el.querySelector('.pf-subject');
+    if (sub) sub.style.opacity = url ? '0.18' : '';
+  });
+  $('pfBg').style.backgroundImage = url ? `url("${url}")` : '';
+  $('pfBg').style.backgroundSize = url ? 'cover' : '';
+}
+function loadLocalFramePreview(src) {
+  clearTimeout(_previewFrameTimer);
+  if (!src) {
+    _lastPreviewSrc = '';
+    applyPreviewFrameBg('');
+    return;
+  }
+  if (src === _lastPreviewSrc) return;
+  _previewFrameTimer = setTimeout(() => {
+    const probe = new Image();
+    const u = '/api/preview-frame?source=' + encodeURIComponent(src) + '&v=' + Date.now();
+    probe.onload = () => { _lastPreviewSrc = src; applyPreviewFrameBg(u); };
+    probe.onerror = () => { if (_lastPreviewSrc !== src) applyPreviewFrameBg(''); };
+    probe.src = u;
+  }, 250);
 }
 
 function updatePreview() {
@@ -1888,6 +1998,7 @@ function updatePreview() {
   show('pfStack', layout === 'stack');
   show('pfCenter', layout === 'center');
   show('pfZoom', layout === 'zoom');
+  show('pfSplit2', layout === 'split2');
   show('pfBg', layout === 'fit' || layout === 'zoom');
   $('pfBg').className = 'pf-bg ' + (bg === 'black' ? 'is-black' : 'is-blur');
 
@@ -1896,6 +2007,7 @@ function updatePreview() {
   $('pfStack').style.filter = flt;
   $('pfCenter').style.filter = flt;
   $('pfZoom').style.filter = flt;
+  $('pfSplit2').style.filter = flt;
 
   $('cxRange').disabled = track;
   $('pfCenter').style.setProperty('--pan', cx + '%');
@@ -1910,7 +2022,7 @@ function updatePreview() {
 
   const hook = $('pfHook');
   const cap = $('pfCaptions');
-  hook.style.top = layout === 'fit' ? '25%' : layout === 'stack' ? '33.3%' : layout === 'zoom' ? '11.5%' : '15.6%';
+  hook.style.top = layout === 'fit' ? '25%' : layout === 'stack' ? '33.3%' : layout === 'zoom' ? '11.5%' : layout === 'split2' ? '48%' : '15.6%';
   hook.style.background = st.hookBg;
   hook.style.color = st.hookFg;
   hook.textContent = st.upper ? 'NEVER SHIP ON FRIDAY' : 'Never ship on Friday';
@@ -1920,6 +2032,7 @@ function updatePreview() {
 
   show('pfCaptions', subs);
   show('wordsLineWrap', subs);
+  show('translateWrap', subs);
   const sampleWords = st.upper ? ['NEVER', 'SHIP', '90%', 'ON', 'FRIDAY'] : ['Never', 'ship', '90%', 'on', 'Friday'];
   const shown = sampleWords.slice(0, Math.min(Math.max(wpl, 1), 5));
   const inner = shown.map((w, i) => {
@@ -1941,6 +2054,7 @@ function updatePreview() {
     layout === 'fit' ? `Full Video · ${bg === 'blur' ? 'Blurred' : 'Black'}`
     : layout === 'zoom' ? `Zoom Focus · ${bg === 'blur' ? 'Blurred' : 'Black'}`
     : layout === 'stack' ? `Facecam (${cam}) + Main`
+    : layout === 'split2' ? '2-Speaker Split (Auto)'
     : (track ? 'Center · Face Track' : `Center Crop (${cx}%)`);
   $('specSubs').textContent = subs ? `${wpl} words / line` : 'No captions';
   const extras = [trim ? 'Dead air trimmed' : 'Original pacing'];
@@ -2009,6 +2123,8 @@ function setStage(name) {
   show('stageClips', name === 'clips');
   show('stageTranscript', name === 'transcript');
   show('btnSafeZones', name === 'preview');
+  show('btnNewVideo', name === 'clips');
+  document.title = 'ClipApp';
   document.querySelectorAll('#stageTabs button').forEach(b => {
     const on = b.dataset.stage === name;
     b.classList.toggle('active', on);
@@ -2092,6 +2208,7 @@ function buildJobOpts() {
     max_len: +$('max_len').value,
     min_score: +$('min_score').value,
     words_per_line: +$('words_per_line').value,
+    translate_to: $('translate_to').value,
     subs: $('subs').checked,
     bar: $('bar').checked,
     punch_in: $('punch_in').checked,
@@ -2144,11 +2261,19 @@ async function startJob() {
     $('source').focus();
     return notify('Paste a video link or choose a local file first.', 'err');
   }
+  const clips = +$('clips').value;
+  if (!Number.isInteger(clips) || clips < 1 || clips > 20) {
+    $('clips').focus();
+    return notify('Clips must be a whole number between 1 and 20.', 'err');
+  }
   const minLen = +$('min_len').value;
   const maxLen = +$('max_len').value;
   if (maxLen <= minLen) return notify('Maximum length must be longer than minimum length.', 'err');
 
   const opts = buildJobOpts();
+  if (SYS && SYS.tier === 'lite' && opts.translate_to && opts.translate_to !== 'English') {
+    return notify('Non-English subtitle translation requires Standard or Quality tier.', 'err');
+  }
   const isBatch = lines.length > 1 || /([?&]list=|\/playlist\b|\/videos\b)/i.test(lines[0]);
   if (isBatch) {
     $('btnStart').disabled = true;
@@ -2265,6 +2390,7 @@ function watch(id) {
         show('btnCancel', false);
         refreshJobList();
         renderClips(j, true);
+        notifyJobDone(j.title || 'Clips', true);
       } else if (j.status === 'error') {
         clearInterval(timer);
         $('btnStart').disabled = false;
@@ -2272,6 +2398,7 @@ function watch(id) {
         show('jobErr', true);
         show('btnCancel', false);
         refreshJobList();
+        notifyJobDone(j.title || 'Clip job', false);
       } else if (j.status === 'cancelled') {
         clearInterval(timer);
         $('btnStart').disabled = false;
@@ -2344,6 +2471,7 @@ function selectClip(idx) {
   $('reLayout').value = c.layout || 'fit';
   $('reStyle').value = c.style || 'hormozi';
   $('reColor').value = c.color || 'auto';
+  $('reTranslate').value = c.translate_to || '';
   $('reCaptions').value = c.caption_text || '';
   const srcOk = !!(activeJob && activeJob.source_available && activeJob.transcript_available);
   $('btnRerender').disabled = !srcOk;
@@ -2453,7 +2581,7 @@ function renderMusicList(files) {
 const STUDIO_DEFAULTS = {
   layout: 'fit', style: 'hormozi', color: 'auto', bg: 'blur',
   clips: 3, min_len: 20, max_len: 60, min_score: 6.5,
-  subs: true, words_per_line: 3, bar: true, trim_silence: true,
+  subs: true, words_per_line: 3, translate_to: '', bar: true, trim_silence: true,
   punch_in: false, emph_zoom: false, track: true, sfx: false,
   keywords: '', music: '', music_vol: 0.12, cta: '',
   cam: 'br', cam_w: 0.25, cam_h: 0.25, cx: 0.5,
@@ -2482,6 +2610,8 @@ function applyStudioPrefs(raw) {
   setBg(p.bg || 'blur');
   setCam(p.cam || 'br');
   setWordsPerLine(p.words_per_line || 3);
+  if ([...$('translate_to').options].some(o => o.value === (p.translate_to || ''))) $('translate_to').value = p.translate_to || '';
+  updateTranslateHint();
   setStyle(p.style || 'hormozi');
   setColor(p.color || 'auto');
   setLayout(p.layout || 'fit');
@@ -2575,6 +2705,58 @@ dropZone.addEventListener('drop', e => {
 });
 
 document.querySelectorAll('#layoutGrid .lcard').forEach(c => c.onclick = () => setLayout(c.dataset.layout));
+function updateTranslateHint() {
+  const sel = $('translate_to');
+  const isLite = !!(SYS && SYS.tier === 'lite');
+  [...sel.options].forEach(o => {
+    if (o.value && o.value !== 'English') {
+      o.disabled = isLite;
+      if (!o.dataset.lbl) o.dataset.lbl = o.textContent;
+      o.textContent = isLite ? `${o.dataset.lbl} (Standard+ only)` : o.dataset.lbl;
+    }
+  });
+  if (isLite && sel.value && sel.value !== 'English') sel.value = '';
+  const val = sel.value;
+  const el = $('translateHint');
+  if (!val) {
+    show('translateHint', false);
+    el.textContent = '';
+    return;
+  }
+  show('translateHint', true);
+  if (val === 'English') {
+    el.textContent = 'Uses Whisper built-in translate mode (keeps word-by-word highlight).';
+  } else {
+    el.textContent = 'Word-by-word highlight becomes per-group highlight. Note: small local models translate non-English languages less accurately.';
+  }
+}
+
+function notifyJobDone(label, ok) {
+  if (document.hidden) {
+    document.title = ok ? `✓ Ready — ${label}` : `⚠ Failed — ${label}`;
+  }
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (AC) {
+      const ctx = new AC();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = ok ? 660 : 280;
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.25);
+    }
+  } catch (e) {}
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
+    new Notification(ok ? 'ClipApp: Clips Ready' : 'ClipApp: Job Failed', { body: label });
+  }
+}
+window.addEventListener('focus', () => { document.title = 'ClipApp'; });
+
 document.querySelectorAll('#styleGrid .scard').forEach(c => c.onclick = () => setStyle(c.dataset.style));
 document.querySelectorAll('#colorSeg button').forEach(b => b.onclick = () => setColor(b.dataset.color));
 document.querySelectorAll('#bgSeg button').forEach(b => b.onclick = () => setBg(b.dataset.bg));
@@ -2582,6 +2764,7 @@ document.querySelectorAll('#cornerGrid .corner-btn').forEach(b => b.onclick = ()
 document.querySelectorAll('#wordsSeg button').forEach(b => b.onclick = () => setWordsPerLine(b.dataset.w));
 
 ['subs', 'bar', 'trim_silence', 'track', 'punch_in', 'emph_zoom', 'sfx', 'music'].forEach(id => $(id).addEventListener('change', updatePreview));
+$('translate_to').addEventListener('change', updateTranslateHint);
 ['cta', 'cam_w', 'cam_h', 'cxRange', 'min_score', 'music_vol'].forEach(id => $(id).addEventListener('input', updatePreview));
 
 document.querySelectorAll('#stageTabs button').forEach(b => b.onclick = () => setStage(b.dataset.stage));
@@ -2638,6 +2821,24 @@ $('metaTagsInput').addEventListener('input', () => {
   renderClipTags(c.tags);
 });
 
+const saveMetaEdits = async () => {
+  if (!activeJob || !activeJob.clips || !activeJob.clips[activeClipIdx]) return;
+  const c = activeJob.clips[activeClipIdx];
+  try {
+    await fetch(`/api/jobs/${activeJob.id}/clips/${activeClipIdx}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: c.title,
+        hook: c.hook,
+        description: c.description,
+        tags: c.tags,
+      }),
+    });
+  } catch (e) {}
+};
+['metaTitle', 'metaHook', 'metaDesc', 'metaTagsInput'].forEach(id => $(id).addEventListener('change', saveMetaEdits));
+
 const nudge = (id, delta) => {
   const el = $(id);
   el.value = Math.max(0, Math.round((Number(el.value || 0) + delta) * 10) / 10);
@@ -2665,6 +2866,7 @@ $('btnRerender').onclick = async () => {
       style: $('reStyle').value,
       layout: $('reLayout').value,
       color: $('reColor').value,
+      translate_to: $('reTranslate').value,
       edited_text: $('reCaptions').value,
     });
     activeJob = res.job;
@@ -2705,14 +2907,50 @@ function renderTranscriptList() {
     const t0 = trSegs[a].start;
     const t1 = trSegs[endIdx].end;
     $('trSelInfo').textContent = `${fmt(t0)} – ${fmt(t1)} (${Math.round(t1 - t0)}s)`;
+    $('btnPreviewTrSel').disabled = !srcOk;
     $('btnMakeCustom').disabled = !srcOk || (t1 - t0 < 3);
     $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
   } else {
     $('trSelInfo').textContent = 'Click segments to select start & end';
+    $('btnPreviewTrSel').disabled = true;
     $('btnMakeCustom').disabled = true;
     $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
   }
 }
+
+let _trPreviewEnd = null;
+$('btnPreviewTrSel').onclick = () => {
+  if (!activeJob || trSelA === null) return;
+  const a = Math.min(trSelA, trSelB != null ? trSelB : trSelA);
+  const b = Math.max(trSelA, trSelB != null ? trSelB : trSelA);
+  const t0 = trSegs[a].start;
+  const t1 = trSegs[b].end;
+  _trPreviewEnd = t1;
+  const vid = $('trSnippetVid');
+  const wanted = `/api/jobs/${activeJob.id}/source`;
+  if (!vid.src.endsWith(wanted)) vid.src = wanted;
+  $('trSnippetLabel').textContent = `Playing ${fmt(t0)} – ${fmt(t1)}`;
+  show('trSnippetWrap', true);
+  vid.currentTime = t0;
+  vid.play().catch(() => {});
+};
+$('trSnippetVid').addEventListener('timeupdate', () => {
+  if (_trPreviewEnd != null && $('trSnippetVid').currentTime >= _trPreviewEnd) {
+    $('trSnippetVid').pause();
+    _trPreviewEnd = null;
+  }
+});
+$('btnCloseSnippet').onclick = () => {
+  $('trSnippetVid').pause();
+  show('trSnippetWrap', false);
+};
+
+$('btnNewVideo').onclick = () => {
+  $('source').value = '';
+  updateSourceChip();
+  setStage('preview');
+  $('source').focus();
+};
 
 async function loadTranscriptView() {
   if (!activeJob) return;
@@ -2931,6 +3169,27 @@ $('btnClearCache').onclick = async () => {
   } catch (e) { notify(e.message, 'err'); }
 };
 
+$('btnDiagnostics').onclick = async () => {
+  try {
+    const d = await api('/api/diagnostics');
+    $('diagText').value = d.text || '';
+    show('diagModal', true);
+  } catch (e) { notify(e.message, 'err'); }
+};
+$('btnCloseDiag').onclick = $('btnCloseDiag2').onclick = () => show('diagModal', false);
+$('btnCopyDiag').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText($('diagText').value);
+    notify('Diagnostics copied to clipboard.', 'ok');
+    show('diagModal', false);
+  } catch (e) {
+    $('diagText').select();
+    notify('Select and press Ctrl+C to copy.', 'err');
+  }
+};
+
+$('btnOpenLogs').onclick = () => api('/api/open-logs', {}).catch(e => notify(e.message, 'err'));
+
 const openMusicFolder = () => api('/api/open-music', {}).catch(e => notify(e.message, 'err'));
 $('btnOpenMusic').onclick = openMusicFolder;
 $('btnSettingsMusic').onclick = openMusicFolder;
@@ -3028,10 +3287,18 @@ $('btnConfirmReset').onclick = async () => {
   }
 };
 
-/* Keyboard Shortcuts */
+/* Keyboard Shortcuts & Modal Backdrop Dismiss */
+[['settingsModal', () => openSettings(false)],
+ ['diagModal', () => show('diagModal', false)],
+ ['batchModal', () => show('batchModal', false)]].forEach(([id, closeFn]) => {
+  $(id).addEventListener('click', e => { if (e.target === $(id)) closeFn(); });
+});
+
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (settingsOpen) openSettings(false);
+    if (!$('diagModal').classList.contains('hidden')) show('diagModal', false);
+    else if (!$('batchModal').classList.contains('hidden')) show('batchModal', false);
+    else if (settingsOpen) openSettings(false);
     else if (curView === 'setup' && SYS && SYS.ready) { view('home'); openSettings(true); }
   } else if ((e.metaKey || e.ctrlKey) && e.key === ',' && curView === 'home') {
     e.preventDefault();
@@ -3046,7 +3313,11 @@ document.addEventListener('keydown', e => {
 });
 
 function wirePyWebView() {
-  if (!window.pywebview || !window.pywebview.api) return;
+  if (!window.pywebview || !window.pywebview.api) {
+    $('sourceMetaHint').textContent = 'Drag & drop file or paste path · 1/line for batch';
+    return;
+  }
+  $('sourceMetaHint').textContent = '1 per line for batch · Playlists OK';
   show('btnBrowse', true);
   $('btnBrowse').onclick = async () => {
     const p = await window.pywebview.api.pick_file();

@@ -90,6 +90,8 @@ The AI is strict, so you may get fewer clips than you asked for. That is intende
 - **Direct YouTube upload (optional):** Open **Settings → YouTube Account**, follow the built-in numbered Google Cloud Console guide (using **Desktop app** OAuth credentials and adding your email under **Test users**), connect your channel once, and upload or schedule staggered Shorts right from the **Clips** view.
 - **Custom local AI models:** Open **Settings → Local Model Tier → Local AI Model (Ollama)** to switch from **Tier Default** to any model you have pulled locally in Ollama.
 - **Hardware-accelerated video encoding:** Automatically uses `h264_nvenc`, `h264_qsv`, or `h264_amf` when available and verified at 1080×1920 (falling back to CPU `libx264` automatically, or you can toggle **Force CPU encoding** in Settings).
+- **Local subtitle translation:** Choose **Translate Subtitles** in Studio (`English` via Whisper's built-in translate mode, or `Spanish`, `Hindi`, `French`, `Portuguese` via your local Ollama model with bundled `Noto Sans Devanagari` for Hindi; non-English translations use per-group caption highlights).
+- **2-Speaker Split layout (opt-in):** Choose **2-Speaker Split** under **9:16 Framing** to stack side-by-side podcast speakers top/bottom per scene, automatically falling back to Center Crop or Zoom Focus on single-speaker or alternating-camera scenes.
 - **Caching:** ClipApp caches downloaded links and transcripts locally (`%LOCALAPPDATA%\ClipApp\cache`) so re-trying different styles is fast, and auto-cleans cached files after your configured retention window (default 7 days).
 - **Speed depends on your PC.** Transcribing runs on the CPU and can take about as long as the video itself on a basic laptop. Try a 5 to 10 minute video first.
 - **Small AI models make mistakes.** Check clips and titles before publishing.
@@ -99,12 +101,12 @@ The AI is strict, so you may get fewer clips than you asked for. That is intende
 
 | Problem | What to do |
 |---|---|
-| Windows or antivirus warns about the app | The installer is not code-signed, and apps made with PyInstaller are sometimes flagged by mistake. Check the SHA256 hashes on the release page. |
+| Windows or antivirus warns about the app | The `.exe` and installer are currently unsigned, so Windows SmartScreen (*"Windows protected your PC"*) or antivirus scanners may warn on first launch. Click **More info → Run anyway** after verifying the `SHA256` checksum from the release page (`Get-FileHash .\ClipApp-portable.zip -Algorithm SHA256`). |
 | Window is blank | Install the [Microsoft Edge WebView2 runtime](https://developer.microsoft.com/microsoft-edge/webview2/). Most PCs already have it. |
 | Download fails for a link | The downloader updates itself, so try again. Private, members-only and live videos can fail. |
 | Setup stops with an error | Press **Retry**. For Ollama problems, install Ollama from ollama.com, then retry. |
 | Clips look wrong with a facecam | Choose the **Facecam** layout and set the corner and width/height % right below it. |
-| Something else | Open an [issue](../../issues) and attach `%LOCALAPPDATA%\ClipApp\logs\errors.log`. |
+| Something else | Open **Settings → Diagnostics…** (redacted preview before copying) and paste it into an [issue](../../issues), or attach `%LOCALAPPDATA%\ClipApp\logs\app.log`. |
 
 ### Removing models, cache, and settings
 

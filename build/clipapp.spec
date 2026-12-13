@@ -21,5 +21,5 @@ datas += [(os.path.join(root, "app", "ui"), os.path.join("app", "ui")),
 a = Analysis([os.path.join(root, "run_clipapp.py")], pathex=[root], binaries=binaries, datas=datas,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "pytest"])
 pyz = PYZ(a.pure)
-exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ClipApp", console=False, icon=None)
+exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="ClipApp", console=False, icon=os.path.join(root, "assets", "logo.ico"))
 coll = COLLECT(exe, a.binaries, a.datas, name="ClipApp")

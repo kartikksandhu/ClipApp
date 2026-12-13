@@ -14,12 +14,43 @@ they're isn't can't won't let lets okay yeah right well actually basically kind 
 
 BLOCKED_TAGS = {"fyp", "viral", "shorts", "foryou", "foryoupage"}
 
+_SCHEMA = {
+    "type": "object",
+    "required": ["title", "hook", "description", "hashtags", "tags"],
+    "properties": {
+        "title": {"type": "string"},
+        "hook": {"type": "string"},
+        "description": {"type": "string"},
+        "hashtags": {"type": "array", "items": {"type": "string"}},
+        "tags": {"type": "array", "items": {"type": "string"}},
+    },
+}
+
+_EXAMPLE_HOOKS = {"more people slower team", "stop boiling it twice"}
+_BAD_HOOK_RE = re.compile(
+    r"^(here('?s| is) why|the truth about|you need to (hear|know)|wait until|great advice|"
+    r"watch till the end|this changed everything|nobody talks about this)\b",
+    re.I,
+)
+
+
+def _opening_line(excerpt: str, max_chars: int = 220) -> str:
+    parts = re.split(r"(?<=[.?!])\s+", excerpt.strip())
+    out = " ".join(parts[:2]).strip()
+    if not out:
+        out = excerpt.strip()
+    return out[:max_chars].strip()
+
 
 def build_prompt(excerpt: str, title: str = "", uploader: str = "", focus: str = "") -> str:
     ctx = f'\nVideo title: "{title}"' + (f" by {uploader}" if uploader else "") + "." if title else ""
     topics = f"\nChannel topics: {focus}." if focus else ""
+    opening = _opening_line(excerpt)
     return f'''Write the title, on-screen hook and description for this YouTube Short.
 Write in the same language as the transcript.{ctx}{topics}
+
+OPENING LINE (first seconds):
+"{opening}"
 
 CLIP TRANSCRIPT:
 """
@@ -27,14 +58,15 @@ CLIP TRANSCRIPT:
 """
 
 RULES
-- title: max 60 characters. Specific and curiosity-driven: lead with the most interesting concrete idea and use a number, a contrast or a question where it fits. Plain sentence case, no ALL CAPS, no hashtags, no quotation marks, at most one emoji (none is fine). It must be true to the clip. Avoid vague titles ("Great advice") and clickbait lies ("You won't believe...").
-- hook: the text shown on screen during the first 3 seconds. 3 to 7 words. A bold claim or a question that makes people keep watching. Different wording from the title. No emoji.
+- title: max 60 characters. Specific and curiosity-driven: lead with the most interesting concrete idea and use a number, a contrast or a question where it fits. Plain sentence case, no hashtags, no quotation marks, at most one emoji. Must match the clip honestly.
+- hook: on-screen text shown during the first 3 seconds. 3 to 6 punchy words anchored to the opening tension, contrast, or specific claim. Different wording from the title. No emoji.
 - description: two short lines. Line 1 expands the title in one sentence. Line 2 says what the viewer will learn or feel. Max 250 characters in total. No hashtags here.
-- hashtags: 3 or 4 topical one-word hashtags in lowercase, without the # sign. Never use generic ones such as fyp, viral or shorts.
+- hashtags: 3 or 4 topical one-word hashtags in lowercase, without the # sign.
 - tags: 6 to 8 search keywords or short phrases people would type into YouTube.
 
-EXAMPLE OF THE STYLE (a different topic):
-{{"title":"Why your 10-person team ships slower than 3","hook":"More people, slower team?","description":"Adding engineers made one team slower. Here is the maths behind it.\\nLearn why communication overhead grows faster than headcount.","hashtags":["engineering","startups","productivity"],"tags":["team size","brooks law","software teams","engineering management","productivity"]}}
+EXAMPLES OF STRUCTURE (unrelated topics):
+1) {{"title":"Why your 10-person team ships slower than 3","hook":"More people, slower team?","description":"Adding engineers made one team slower. Here is the maths behind it.\\nLearn why communication overhead grows faster than headcount.","hashtags":["engineering","startups","productivity"],"tags":["team size","brooks law","software teams","engineering management","productivity"]}}
+2) {{"title":"The 30-second pan trick for crispier rice","hook":"Stop boiling it twice","description":"One temperature tweak keeps grains separate and crisp.\\nLearn why excess steam ruins texture before searing.","hashtags":["cooking","kitchen","food"],"tags":["crispy rice","cooking tips","pan sear","rice recipe"]}}
 
 Return only JSON: {{"title":"","hook":"","description":"","hashtags":[],"tags":[]}}'''
 
@@ -69,8 +101,21 @@ def finalize(r, excerpt: str, source: str = "", uploader: str = "") -> dict:
     title = _cut(re.sub(r"[.!]+$", "", _tidy(r.get("title"))), 70) or _cut(_tidy(first), 60)
     title = title[:1].upper() + title[1:] if title else "Highlight"
     hook = re.sub(r"\s*\.+$", "", _tidy(r.get("hook")))
-    if not hook or len(hook.split()) > 9:
-        hook = " ".join(title.split()[:6])
+    hook_norm = re.sub(r"[^\w\s]", "", hook.lower()).strip()
+    title_words = [w for w in re.sub(r"[^\w\s]", "", title.lower()).split() if len(w) > 2]
+    hook_words = [w for w in hook_norm.split() if len(w) > 2]
+    dup_title = bool(title_words and hook_words and (len(set(hook_words) & set(title_words)) / len(set(hook_words))) >= 0.8)
+    bad_hook = (
+        not hook
+        or len(hook.split()) > 7
+        or hook_norm in _EXAMPLE_HOOKS
+        or bool(_BAD_HOOK_RE.match(hook_norm))
+        or (dup_title and len(hook.split()) >= 4)
+    )
+    if bad_hook:
+        clause = _cut(_tidy(re.split(r"[,;:.?!]", first)[0]), 40)
+        clause_words = clause.split()[:6]
+        hook = " ".join(clause_words) if len(clause_words) >= 2 else " ".join(title.split()[:5])
 
     tags_clean = [re.sub(r"[^a-z0-9]", "", h.lower()) for h in _list(r.get("hashtags"))]
     hashtags = []
@@ -107,7 +152,7 @@ def write(tier, excerpt: str, title: str = "", uploader: str = "", focus: str = 
         try:
             with ollama_mgr.cancellable(cancelled):
                 r = ollama_mgr.chat_json(model, SYSTEM_B, build_prompt(excerpt[:6000], title, uploader, focus),
-                                         ollama_mgr.effective_num_ctx(tier), temperature=0.6) or {}
+                                         ollama_mgr.effective_num_ctx(tier), temperature=0.4, schema=_SCHEMA) or {}
         except ollama_mgr.Cancelled:
             raise
         except Exception:

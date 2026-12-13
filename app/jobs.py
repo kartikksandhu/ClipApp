@@ -1,4 +1,6 @@
 """A tiny one-at-a-time job queue (one job at a time keeps weaker PCs responsive)."""
+import hashlib
+import json
 from pathlib import Path
 import queue
 import threading
@@ -81,8 +83,68 @@ class JobManager:
     def __init__(self, runner):
         self.runner = runner
         self.jobs = {}
+        self._restored_dirs: set[str] = set()
         self.q = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()
+
+    def restore_recent_jobs(self, output_dir: str | Path | None = None, limit: int = 15) -> int:
+        """Reload recent completed clip folders containing clips.json after restart/crash."""
+        root = Path(output_dir or config.load_settings().get("output_dir") or config.OUTPUT_DIR)
+        key = str(root)
+        self._restored_dirs.add(key)
+        if not root.is_dir():
+            return 0
+        found: list[tuple[float, Path, Path]] = []
+        try:
+            for d in root.iterdir():
+                if not d.is_dir():
+                    continue
+                cj = d / "clips.json"
+                if cj.is_file():
+                    try:
+                        found.append((cj.stat().st_mtime, d, cj))
+                    except OSError:
+                        pass
+        except OSError:
+            return 0
+
+        existing_folders = {j.folder for j in self.jobs.values() if j.folder}
+        restored = 0
+        for mtime, d, cj in sorted(found, key=lambda x: x[0], reverse=True)[:limit]:
+            if str(d) in existing_folders:
+                continue
+            try:
+                clips = json.loads(cj.read_text(encoding="utf-8"))
+                if not isinstance(clips, list) or not clips:
+                    continue
+            except Exception:
+                continue
+            first = clips[0] if isinstance(clips[0], dict) else {}
+            src_path = str(first.get("src_path") or "")
+            tr_path = str(first.get("transcript_cache_path") or "")
+            job = Job(src_path or d.name, {"layout": first.get("layout", "fit"),
+                                           "style": first.get("style", "hormozi"),
+                                           "color": first.get("color", "auto"),
+                                           "translate_to": first.get("translate_to", "")})
+            job.id = hashlib.sha1(str(d.resolve()).encode("utf-8")).hexdigest()[:10]
+            if job.id in self.jobs:
+                continue
+            job.status = "done"
+            job.stage = "done"
+            job.progress = 1.0
+            job.message = f"Restored {len(clips)} clip(s)"
+            job.title = d.name
+            job.folder = str(d)
+            job.src_path = src_path
+            job.transcript_cache_path = tr_path
+            job.clips = clips
+            job.created = mtime
+            job.started_at = mtime
+            job.finished_at = mtime
+            job.protected_paths = self.protected_cache_paths
+            self.jobs[job.id] = job
+            restored += 1
+        return restored
 
     def protected_cache_paths(self) -> list[str]:
         out = []

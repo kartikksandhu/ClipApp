@@ -208,7 +208,8 @@ def _main():
             _ensure_webview2()
             import webview
             webview.create_window("ClipApp", url, width=1100, height=800, min_size=(820, 600), js_api=WindowApi())
-            webview.start()
+            icon_path = tools.bundle_dir() / "assets" / "logo.ico"
+            webview.start(icon=str(icon_path) if icon_path.exists() else None)
             return
         except Exception as exc:
             print(f"[ClipApp] pywebview failed, falling back to app window: {exc!r}", file=sys.stderr)

@@ -474,3 +474,313 @@ def test_batch_playlist_preview_error_skip_and_cancel(sample_video, monkeypatch)
             break
         time.sleep(0.2)
     assert any(j["status"] == "cancelled" for j in b2["jobs"])
+
+
+def test_clip_count_limit_and_validation_message(monkeypatch, home, sample_video):
+    from fastapi.testclient import TestClient
+    from app import server
+    from app.jobs import Job
+
+    server.config.save_settings({"setup_done": True, "tier": "lite"})
+    monkeypatch.setattr(server.manager, "submit", lambda source, opts, **kw: Job(source, opts))
+    c = TestClient(server.app)
+
+    ok = c.post("/api/jobs", json={"source": str(sample_video), "clips": 20, "min_len": 20, "max_len": 40})
+    assert ok.status_code == 200
+
+    too_many = c.post("/api/jobs", json={"source": str(sample_video), "clips": 21, "min_len": 20, "max_len": 40})
+    assert too_many.status_code == 422
+    detail = too_many.json()["detail"]
+    assert isinstance(detail, list) and any("20" in str(item.get("msg", "")) for item in detail)
+
+    too_many_batch = c.post("/api/jobs/batch", json={"sources": [str(sample_video)], "clips": 21})
+    assert too_many_batch.status_code == 422
+
+
+def test_subtitle_translation_hindi_spanish_and_english(monkeypatch, home, sample_video, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import hardware, ollama_mgr, pipeline, render, server, translate
+    from app.jobs import Job
+
+    # 1) API validation for unsupported language
+    server.config.save_settings({"setup_done": True, "tier": "lite"})
+    c = TestClient(server.app)
+    bad = c.post("/api/jobs", json={"source": str(sample_video), "translate_to": "Klingon"})
+    assert bad.status_code == 400
+
+    # 2) Unit + real ffmpeg render for Hindi (Noto Sans Devanagari) and Spanish (Montserrat)
+    words = [
+        {"word": "Hello", "start": 0.5, "end": 1.0},
+        {"word": "world", "start": 1.0, "end": 1.6},
+        {"word": "today", "start": 1.6, "end": 2.2},
+    ]
+    tier = hardware.TIERS["standard"]
+    monkeypatch.setattr(ollama_mgr, "ensure_running", lambda: None)
+    monkeypatch.setattr(ollama_mgr, "unload", lambda m: None)
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: "qwen3:8b")
+
+    seen_num_ctx = []
+
+    def fake_chat_json(model, system, user, num_ctx, **kw):
+        seen_num_ctx.append(num_ctx)
+        if "Hindi" in system:
+            return {"lines": ["नमस्ते दुनिया आज"]}
+        return {"lines": ["Hola mundo hoy"]}
+
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_chat_json)
+
+    hi_words = translate.translate_clip_words(words, 0.0, 5.0, 3, "Hindi", tier)
+    assert len(hi_words) == 1 and hi_words[0]["is_group"] is True
+    assert hi_words[0]["start"] == 0.5 and hi_words[0]["end"] == 2.2
+    assert seen_num_ctx and all(x == ollama_mgr.effective_num_ctx(tier) for x in seen_num_ctx)
+
+    ass_hi = render.make_ass(hi_words, 1320, "नमस्ते", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(hi_words, "नमस्ते", "Hindi"))
+    assert "Style: Sub,Noto Sans Devanagari," in ass_hi
+    assert "नमस्ते दुनिया आज" in ass_hi
+
+    es_words = translate.translate_clip_words(words, 0.0, 5.0, 3, "Spanish", tier)
+    ass_es = render.make_ass(es_words, 1320, "Hola", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(es_words, "Hola", "Spanish"))
+    assert "Style: Sub,Montserrat," in ass_es
+    assert "HOLA MUNDO HOY" in ass_es
+
+    # Real ffmpeg render with Hindi & Spanish subtitles
+    work = tmp_path / "tr_work"
+    work.mkdir()
+    out_hi = tmp_path / "hi.mp4"
+    render.render_clip(str(sample_video), str(out_hi), 0.0, 4.0, hi_words, "नमस्ते",
+                       {"layout": "fit", "subs": True, "translate_to": "Hindi", "trim_silence": False, "has_audio": True},
+                       tier, work, Job(str(sample_video), {}))
+    assert out_hi.exists() and out_hi.stat().st_size > 1000
+
+    # 3) English translation uses Whisper's built-in translate task
+    seen_tasks = []
+
+    def fake_transcribe(job, src, t, hw, glossary="", task="transcribe"):
+        seen_tasks.append(task)
+        return ([{"start": 0.5, "end": 22.0, "text": "Translated to English"}],
+                [{"word": "Translated", "start": 0.5, "end": 1.2}, {"word": "English", "start": 1.2, "end": 2.0}],
+                30.0)
+
+    monkeypatch.setattr(pipeline, "transcribe", fake_transcribe)
+    monkeypatch.setattr(pipeline, "loudness", lambda job, src: [0.5] * 30)
+    monkeypatch.setattr(pipeline, "scene_changes", lambda job, src: [])
+    monkeypatch.setattr(pipeline.picker, "pick_clips", lambda *a, **kw: [{"start": 0.5, "end": 22.0, "score": 8.0}])
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: None)
+    job_en = Job(str(sample_video), {"clips": 1, "min_len": 15, "max_len": 30, "translate_to": "English", "subs": True})
+    pipeline.run_job(job_en)
+    assert job_en.status == "done" and seen_tasks == ["translate"]
+
+
+def test_split2_layout_side_by_side_alternating_and_one_person(monkeypatch, sample_video, tmp_path):
+    from app import hardware, render, server
+    from app.jobs import Job
+
+    # Off by default in JobIn
+    assert server.JobIn(source="https://youtu.be/x").layout == "fit"
+
+    # build_layout("split2") produces 1080x1920 vstack graph
+    g_default, hy = render.build_layout({"layout": "split2"})
+    assert "vstack" in g_default and "1080:960" in g_default and hy == 960
+
+    tier = hardware.TIERS["lite"]
+
+    # 1) Side-by-side two faces (left ~0.25, right ~0.75) -> split mode + real ffmpeg render
+    class FakeDet:
+        def setInputSize(self, sz):
+            pass
+
+        def detect(self, img):
+            # Two faces in YuNet format [x, y, w, h] on 480x270 frame
+            import numpy as np
+            return 1, np.array([[80, 50, 80, 80], [320, 50, 80, 80]], dtype=np.float32)
+
+    monkeypatch.setattr(render, "_load_face_detector", lambda cv2: ("yunet", FakeDet()))
+    plan_2p = render.split2_plan(str(sample_video), 0.0, 4.0, [(0.0, 4.0)])
+    assert plan_2p["fallback"] is None and plan_2p["scenes"][0]["mode"] == "split"
+
+    work = tmp_path / "sp_work"
+    work.mkdir()
+    out_2p = tmp_path / "split2_2p.mp4"
+    render.render_clip(str(sample_video), str(out_2p), 0.0, 4.0, [], "Two Speakers",
+                       {"layout": "split2", "subs": False, "trim_silence": False, "has_audio": True},
+                       tier, work, Job(str(sample_video), {}))
+    assert out_2p.exists() and out_2p.stat().st_size > 1000
+
+    # 2) Alternating cameras (1 face per scene across a scene cut) -> falls back cleanly to center
+    calls = {"n": 0}
+
+    class AltDet:
+        def setInputSize(self, sz):
+            pass
+
+        def detect(self, img):
+            import numpy as np
+            calls["n"] += 1
+            x = 70 if calls["n"] <= 4 else 330
+            return 1, np.array([[x, 50, 80, 80]], dtype=np.float32)
+
+    monkeypatch.setattr(render, "_load_face_detector", lambda cv2: ("yunet", AltDet()))
+    plan_alt = render.split2_plan(str(sample_video), 0.0, 5.0, [(0.0, 5.0)], scenes=[2.5])
+    assert plan_alt["fallback"] == "center"
+
+    out_alt = tmp_path / "split2_alt.mp4"
+    render.render_clip(str(sample_video), str(out_alt), 0.0, 4.0, [], "Alt Cam",
+                       {"layout": "split2", "subs": False, "trim_silence": False, "has_audio": True, "scenes": [2.0]},
+                       tier, work, Job(str(sample_video), {}))
+    assert out_alt.exists() and out_alt.stat().st_size > 1000
+
+    # 3) One-person / no-face footage -> falls back cleanly to zoom when no face detected
+    class NoFaceDet:
+        def setInputSize(self, sz):
+            pass
+
+        def detect(self, img):
+            return 0, None
+
+    monkeypatch.setattr(render, "_load_face_detector", lambda cv2: ("yunet", NoFaceDet()))
+    plan_none = render.split2_plan(str(sample_video), 0.0, 4.0, [(0.0, 4.0)])
+    assert plan_none["fallback"] == "zoom"
+
+    out_none = tmp_path / "split2_none.mp4"
+    render.render_clip(str(sample_video), str(out_none), 0.0, 4.0, [], "One Person",
+                       {"layout": "split2", "subs": False, "trim_silence": False, "has_audio": True},
+                       tier, work, Job(str(sample_video), {}))
+    assert out_none.exists() and out_none.stat().st_size > 1000
+
+
+def test_face_tracker_hooks_ducking_and_diagnostics(monkeypatch, home, sample_video, tmp_path):
+    import subprocess
+    from fastapi.testclient import TestClient
+    from app import config, hardware, metadata, ollama_mgr, render, server, tools
+    from app.jobs import Job
+
+    # 1) Pure track_face_centers: dead-zone, speaker continuity, and scene-cut jump
+    samples = [
+        (0.5, [(0.25, 100.0), (0.78, 90.0)]),
+        (1.0, [(0.27, 100.0), (0.78, 90.0)]),       # inside 0.04 dead-zone -> no extra kf
+        (1.5, [(0.26, 100.0), (0.78, 190.0)]),      # 1st >1.6x dominant detection -> holds 0.25
+        (2.0, [(0.26, 100.0), (0.78, 190.0)]),      # 2nd consecutive -> switches cleanly to 0.78
+        (5.2, [(0.22, 120.0)]),                     # after scene cut at 5.0
+    ]
+    kfs = render.track_face_centers(samples, cuts=[5.0], dead_zone=0.04)
+    assert kfs[0] == (0.5, 0.25)
+    assert (2.0, 0.78) in kfs
+    # Scene jump emitted right before post-cut keyframe
+    jump_idx = [i for i, (t, _) in enumerate(kfs) if abs(t - 5.2) < 0.01][0]
+    assert kfs[jump_idx - 1][1] == 0.78 and abs(kfs[jump_idx - 1][0] - 5.0) < 0.02
+
+    # 2) Metadata 4B prompt + schema + finalize guardrails
+    p_txt = metadata.build_prompt("Teams break at scale. Adding people slows shipping.", title="Team Size")
+    assert "OPENING LINE" in p_txt
+    seen_calls = []
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: "qwen3.5:4b")
+
+    def fake_chat(model, sys_p, user_p, num_ctx, **kw):
+        seen_calls.append(kw)
+        return {"title": "Small teams ship faster", "hook": "More people, slower team?",
+                "description": "Line 1.\nLine 2.", "hashtags": ["teams"], "tags": ["teams"]}
+
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_chat)
+    res_ex = metadata.write(hardware.TIERS["standard"], "Teams break at scale. Adding people slows everything.")
+    assert seen_calls and seen_calls[0].get("schema") is metadata._SCHEMA and seen_calls[0].get("temperature") == 0.4
+    assert res_ex["hook"] != "More people, slower team?"  # copied example rejected -> fallback clause
+
+    res_filler = metadata.finalize({"title": "Why code reviews stall", "hook": "Here is why this matters"},
+                                   "Big PRs block releases. Keep changes tiny.")
+    assert res_filler["hook"] == "Big PRs block releases"
+
+    res_hi = metadata.finalize({"title": "तेज़ वीडियो एडिटिंग", "hook": "यह तरीका काम करता है"},
+                               "यह तरीका हर वीडियो में काम करता है।")
+    assert res_hi["hook"] == "यह तरीका काम करता है"
+
+    # 3) Music sidechain ducking + unducked whoosh SFX real ffmpeg render
+    music_wav = tmp_path / "bed.wav"
+    subprocess.run([tools.find_ffmpeg(), "-y", "-f", "lavfi", "-i", "sine=frequency=220:duration=3", str(music_wav)],
+                   check=True, capture_output=True)
+    monkeypatch.setattr(render, "pick_music", lambda name: str(music_wav) if name else "")
+    work = tmp_path / "duck_work"
+    work.mkdir()
+    out_duck = tmp_path / "ducked.mp4"
+    render.render_clip(
+        str(sample_video), str(out_duck), 0.0, 4.0, [], "Duck Test",
+        {"layout": "fit", "subs": False, "trim_silence": False, "music": "bed.wav", "music_vol": 0.12,
+         "punch_in": True, "sfx": True, "has_audio": True},
+        hardware.TIERS["lite"], work, Job(str(sample_video), {}),
+    )
+    assert out_duck.exists() and out_duck.stat().st_size > 1000
+
+    # 4) Redacted diagnostics & local-host check
+    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    (config.LOG_DIR / "app.log").write_text(
+        "File C:\\Users\\AliceSecret\\Videos\\in.mp4\n"
+        "URL https://youtu.be/unlisted1?si=PRIVATE_QUERY_99\n"
+        "client_secret=GOCSPX-TOPSECRET\n"
+        "Authorization: Bearer ya29.SECRET_TOKEN\n",
+        encoding="utf-8",
+    )
+    c = TestClient(server.app)
+    r = c.get("/api/diagnostics")
+    assert r.status_code == 200
+    txt = r.json()["text"]
+    assert "AliceSecret" not in txt and "PRIVATE_QUERY_99" not in txt
+    assert "GOCSPX-TOPSECRET" not in txt and "ya29.SECRET_TOKEN" not in txt
+    assert "ClipApp Version:" in txt and "https://youtu.be/unlisted1?<redacted>" in txt
+    assert c.get("/api/diagnostics", headers={"host": "evil.example"}).status_code == 403
+
+
+def test_session_recovery_meta_patch_preview_frame_and_open_logs(monkeypatch, home, sample_video, tmp_path):
+    from fastapi.testclient import TestClient
+    from app import config, server
+    from app.jobs import JobManager
+
+    setup_ready()
+    out_dir = Path(config.load_settings()["output_dir"])
+    folder = out_dir / "Recovered Podcast"
+    folder.mkdir(parents=True, exist_ok=True)
+    clip_mp4 = folder / "01_demo.mp4"
+    clip_mp4.write_bytes(b"fake-mp4")
+    clips_data = [{
+        "file": "Recovered Podcast/01_demo.mp4",
+        "path": str(clip_mp4),
+        "title": "Original Title",
+        "hook": "Original Hook",
+        "description": "Original desc",
+        "tags": "ai, coding",
+        "start": 1.0,
+        "end": 12.0,
+        "layout": "fit",
+        "style": "hormozi",
+        "color": "auto",
+        "translate_to": "Spanish",
+        "src_path": str(sample_video),
+    }]
+    (folder / "clips.json").write_text(json.dumps(clips_data), encoding="utf-8")
+
+    # 1) Restart recovery via fresh JobManager / GET /api/jobs
+    fresh_mgr = JobManager(lambda j: None)
+    monkeypatch.setattr(server, "manager", fresh_mgr)
+    c = TestClient(server.app)
+    jobs = c.get("/api/jobs").json()
+    assert len(jobs) == 1 and jobs[0]["title"] == "Recovered Podcast"
+    jid = jobs[0]["id"]
+    assert jobs[0]["clips"][0]["translate_to"] == "Spanish"
+
+    # 2) PATCH /api/jobs/{id}/clips/{idx} persists edits to clips.json & upload_info.txt
+    pr = c.patch(f"/api/jobs/{jid}/clips/0", json={"title": "Edited Title", "tags": "python, shorts"})
+    assert pr.status_code == 200 and pr.json()["clip"]["title"] == "Edited Title"
+    disk_clips = json.loads((folder / "clips.json").read_text(encoding="utf-8"))
+    assert disk_clips[0]["title"] == "Edited Title" and disk_clips[0]["tags"] == "python, shorts"
+    assert "Edited Title" in (folder / "upload_info.txt").read_text(encoding="utf-8")
+
+    # 3) Preview frame extraction + job source streaming + open-logs
+    pf = c.get("/api/preview-frame", params={"source": str(sample_video)})
+    assert pf.status_code == 200 and pf.headers["content-type"].startswith("image/jpeg") and len(pf.content) > 500
+    assert c.get("/api/preview-frame", params={"source": str(tmp_path / "missing.mp4")}).status_code == 404
+
+    src_r = c.get(f"/api/jobs/{jid}/source")
+    assert src_r.status_code == 200 and len(src_r.content) > 1000
+
+    opened = []
+    monkeypatch.setattr(server, "_open_path", lambda p: opened.append(p))
+    assert c.post("/api/open-logs").status_code == 200
+    assert opened == [str(config.LOG_DIR)]

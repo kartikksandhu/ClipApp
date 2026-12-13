@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, hardware, metadata, models, ollama_mgr, picker, render, tools
+from . import config, hardware, metadata, models, ollama_mgr, picker, render, tools, translate
 from .tools import Cancelled
 
 
@@ -186,7 +186,7 @@ def _load_whisper(model_dir: Path, hw, job):
     return WhisperModel(str(model_dir), device="cpu", compute_type="int8", cpu_threads=threads)
 
 
-def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
+def transcribe(job, src: Path, tier, hw, glossary: str = "", task: str = "transcribe") -> tuple:
     """Audio is decoded by our own ffmpeg and passed to Whisper as an array (no PyAV involved)."""
     import subprocess
 
@@ -235,7 +235,7 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "") -> tuple:
 
             job.set("transcribe", 0.15 + 0.40 * min(offset / total, 1.0),
                     f"Transcribing from {int(offset // 60)}:{int(offset % 60):02d} of {int(total // 60)}:{int(total % 60):02d}...")
-            seg_iter, _ = model.transcribe(buf, vad_filter=True, vad_parameters={"min_silence_duration_ms": 500},
+            seg_iter, _ = model.transcribe(buf, task=task, vad_filter=True, vad_parameters={"min_silence_duration_ms": 500},
                                            beam_size=beam, word_timestamps=True, condition_on_previous_text=False,
                                            initial_prompt=(glossary.strip() or None))
             segs = []
@@ -332,8 +332,11 @@ def _url_cache_paths(url: str) -> tuple[Path, Path]:
     return config.CACHE_DIR / f"dl_{h}.mp4", config.CACHE_DIR / f"dl_{h}.info.json"
 
 
-def _transcript_cache_path(source_key: str, whisper_model: str, glossary: str) -> Path:
-    raw = json.dumps([source_key, whisper_model, glossary.strip(), "v1"])
+def _transcript_cache_path(source_key: str, whisper_model: str, glossary: str, task: str = "transcribe") -> Path:
+    parts = [source_key, whisper_model, glossary.strip(), "v1"]
+    if task != "transcribe":
+        parts.append(task)
+    raw = json.dumps(parts)
     h = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
     return config.CACHE_DIR / f"tr_{h}.transcript.json"
 
@@ -414,7 +417,9 @@ def run_job(job):
         job.check()
 
         glossary = str(o.get("glossary", ""))
-        tr_path = _transcript_cache_path(source_key, tier.whisper, glossary)
+        translate_to = str(o.get("translate_to") or "").strip()
+        whisper_task = "translate" if translate_to == "English" else "transcribe"
+        tr_path = _transcript_cache_path(source_key, tier.whisper, glossary, task=whisper_task)
         loaded_cache = False
         segs, words, duration, energy, scenes = [], [], 0.0, [], []
         if cache_on and tr_path.exists():
@@ -433,7 +438,10 @@ def run_job(job):
                 loaded_cache = False
 
         if not loaded_cache:
-            segs, words, duration = transcribe(job, src, tier, hw, glossary)
+            if whisper_task == "transcribe":
+                segs, words, duration = transcribe(job, src, tier, hw, glossary)
+            else:
+                segs, words, duration = transcribe(job, src, tier, hw, glossary, task=whisper_task)
             if not segs:
                 raise RuntimeError("No speech was found in this video.")
             job.check()
@@ -505,6 +513,17 @@ def run_job(job):
                 excerpt = _seg_text(segs[c["i"]:c["j"] + 1]) if "i" in c else ""
                 metas.append(metadata.write(tier, excerpt, job.title, job.uploader, focus, source_url,
                                             cancelled=lambda: job.cancelled, model_override=llm_model))
+
+            translated_words = {}
+            if translate_to and translate_to != "English" and o.get("subs", True) and llm_model:
+                wpl = int(o.get("words_per_line", 3))
+                for k, c in enumerate(picks, 1):
+                    job.check()
+                    job.set("pick", 0.71, f"Translating captions {k} of {len(picks)} ({translate_to})...")
+                    translated_words[k] = translate.translate_clip_words(
+                        words, c["start"], c["end"], wpl, translate_to, tier,
+                        cancelled=lambda: job.cancelled, model_override=llm_model,
+                    )
         finally:
             if llm_model:
                 ollama_mgr.unload(llm_model)    # free the memory before the video editing starts
@@ -513,6 +532,7 @@ def run_job(job):
             **o,
             "has_audio": render.has_audio(str(src)),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
+            "scenes": scenes,
         }
         clips = []
         for i, (c, m) in enumerate(zip(picks, metas), 1):
@@ -521,12 +541,13 @@ def run_job(job):
             span = 0.28 / len(picks)
             job.set("render", base, f"Editing clip {i} of {len(picks)}...")
             out = folder / f"{i:02d}_{slug(m['title'])}.mp4"
-            render.render_clip(str(src), str(out), c["start"], c["end"], words, m["hook"], render_opts, tier, work, job,
+            clip_render_words = translated_words.get(i, words)
+            render.render_clip(str(src), str(out), c["start"], c["end"], clip_render_words, m["hook"], render_opts, tier, work, job,
                                on_progress=lambda f, i=i, base=base, span=span:
                                job.set("render", base + span * f, f"Editing clip {i} of {len(picks)}... {int(f * 100)}%"))
             s0 = max(c["start"] - render.LEAD_IN, 0.0)
             e0 = c["end"] + render.TAIL
-            clip_words = [w for w in words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+            clip_words = [w for w in clip_render_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
             clip_item = {
                 "file": out.relative_to(out_root).as_posix(),
                 "path": str(out),
@@ -541,6 +562,7 @@ def run_job(job):
                 "layout": o.get("layout", "fit"),
                 "style": o.get("style", "hormozi"),
                 "color": o.get("color", "auto"),
+                "translate_to": translate_to,
                 "caption_text": " ".join(w["word"].strip() for w in clip_words if w["word"].strip()),
                 "src_path": job.src_path,
                 "transcript_cache_path": job.transcript_cache_path,
@@ -611,7 +633,8 @@ def _merge_edited_words(all_words: list[dict], start: float, end: float, edited_
 
 def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = None,
                   style: str | None = None, layout: str | None = None, color: str | None = None,
-                  edited_text: str | None = None, words_override: list[dict] | None = None) -> dict:
+                  edited_text: str | None = None, words_override: list[dict] | None = None,
+                  translate_to: str | None = None) -> dict:
     """Re-render one existing clip with updated trim/style/hook/captions, leaving other clips untouched."""
     if not job.src_path or not Path(job.src_path).is_file():
         raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
@@ -628,12 +651,24 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
     new_style = style or clip.get("style") or job.opts.get("style", "hormozi")
     new_layout = layout or clip.get("layout") or job.opts.get("layout", "fit")
     new_color = color or clip.get("color") or job.opts.get("color", "auto")
+    new_translate = str(clip.get("translate_to") or job.opts.get("translate_to") or ""
+                        if translate_to is None else translate_to).strip()
 
     words = tr["words"]
     if words_override is not None:
         render_words = words_override
     elif edited_text is not None:
         render_words = _merge_edited_words(words, start, end, edited_text)
+    elif new_translate and new_translate != "English":
+        llm_model = ollama_mgr.effective_llm(tier, settings)
+        if llm_model:
+            wpl = int(job.opts.get("words_per_line", 3))
+            render_words = translate.translate_clip_words(
+                words, start, end, wpl, new_translate, tier, model_override=llm_model,
+            )
+            ollama_mgr.unload(llm_model)
+        else:
+            render_words = words
     else:
         render_words = words
 
@@ -647,6 +682,8 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
             "style": new_style,
             "layout": new_layout,
             "color": new_color,
+            "translate_to": new_translate,
+            "scenes": tr.get("scenes", []),
             "has_audio": render.has_audio(job.src_path),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
         }
@@ -665,10 +702,31 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
         "style": new_style,
         "layout": new_layout,
         "color": new_color,
+        "translate_to": new_translate,
         "caption_text": edited_text.strip() if edited_text is not None else " ".join(
             w["word"].strip() for w in used_words if w["word"].strip()
         ),
     })
+    job.clips[idx] = clip
+    if job.folder:
+        _write_manifests(Path(job.folder), job.clips)
+    return clip
+
+
+def update_clip_metadata(job, idx: int, title: str | None = None, hook: str | None = None,
+                         description: str | None = None, tags: str | None = None) -> dict:
+    """Persist user edits to title/hook/description/tags into job.clips, clips.json, and upload_info.txt."""
+    if idx < 0 or idx >= len(job.clips):
+        raise IndexError("Clip index out of range")
+    clip = dict(job.clips[idx])
+    if title is not None:
+        clip["title"] = title.strip()
+    if hook is not None:
+        clip["hook"] = hook.strip()
+    if description is not None:
+        clip["description"] = description
+    if tags is not None:
+        clip["tags"] = tags.strip()
     job.clips[idx] = clip
     if job.folder:
         _write_manifests(Path(job.folder), job.clips)

@@ -166,11 +166,27 @@ def clean(w, uppercase=True):
     return w.replace(",", "").replace(".", "").replace(";", "").replace(":", "")
 
 
+def sub_font_for_text(words, hook: str = "", translate_to: str = "") -> str:
+    """Pick a bundled font that covers the script in the clip's captions."""
+    if translate_to == "Hindi":
+        return "Noto Sans Devanagari"
+    sample = hook + " " + " ".join(w.get("word", "") for w in words[:40])
+    if any("\u0900" <= ch <= "\u097f" for ch in sample):
+        return "Noto Sans Devanagari"
+    return "Montserrat"
+
+
 def make_groups(words, n):
     """Group words into caption lines; also break at sentence ends."""
     n = max(int(n), 1)
     groups, cur = [], []
     for w in words:
+        if w.get("is_group"):
+            if cur:
+                groups.append(cur)
+                cur = []
+            groups.append([w])
+            continue
         cur.append(w)
         if len(cur) >= n or w["word"].strip()[-1:] in ".?!":
             groups.append(cur)
@@ -180,8 +196,9 @@ def make_groups(words, n):
     return groups
 
 
-def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi", emph=()):
+def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi", emph=(), sub_font="Montserrat"):
     st = STYLES.get(style, STYLES["hormozi"])
+    hook_font = sub_font if any("\u0900" <= ch <= "\u097f" for ch in (hook or "")) else "Montserrat"
     head = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: 1080
@@ -190,8 +207,8 @@ WrapStyle: 0
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,Montserrat,{st['font_size']},{st['sub_primary']},{st['sub_primary']},{st['sub_outline_c']},{st['sub_back']},-1,0,0,0,100,100,1,0,{st['sub_border']},{st['sub_outline']},{st['sub_shadow']},5,40,40,0,1
-Style: Hook,Montserrat,56,{st['hook_primary']},{st['hook_primary']},{st['hook_outline_c']},&H00000000,-1,0,0,0,100,100,0,0,{st['hook_border']},{st['hook_outline']},0,5,90,90,0,1
+Style: Sub,{sub_font},{st['font_size']},{st['sub_primary']},{st['sub_primary']},{st['sub_outline_c']},{st['sub_back']},-1,0,0,0,100,100,1,0,{st['sub_border']},{st['sub_outline']},{st['sub_shadow']},5,40,40,0,1
+Style: Hook,{hook_font},56,{st['hook_primary']},{st['hook_primary']},{st['hook_outline_c']},&H00000000,-1,0,0,0,100,100,0,0,{st['hook_border']},{st['hook_outline']},0,5,90,90,0,1
 Style: Cta,Montserrat,52,&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,-1,0,0,0,100,100,1,0,1,7,2,5,60,60,0,1
 
 [Events]
@@ -208,6 +225,19 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
             f"{{\\an5\\pos(540,{hook_y})\\fad(200,300)\\fscx90\\fscy90\\t(0,200,\\fscx100\\fscy100)}}{h}"
         )
     for group in make_groups(words, n):
+        if len(group) == 1 and group[0].get("is_group"):
+            g0 = group[0]
+            txt = clean(g0["word"], uppercase=st["uppercase"])
+            if not txt:
+                continue
+            start = float(g0["start"])
+            end = max(float(g0["end"]), start + 0.08)
+            pop = "\\fscx104\\fscy104\\t(0,90,\\fscx100\\fscy100)"
+            lines.append(
+                f"Dialogue: 0,{ts(start)},{ts(end)},Sub,,0,0,0,,"
+                f"{{\\an5\\pos(540,{sub_y}){pop}\\c{st['sub_active']}&}}{txt}"
+            )
+            continue
         for i, w in enumerate(group):
             start = w["start"]
             end = group[i + 1]["start"] if i + 1 < len(group) else w["end"]
@@ -356,7 +386,7 @@ def _load_face_detector(cv2):
     yp = _yunet_path()
     if yp and hasattr(cv2, "FaceDetectorYN"):
         try:
-            det = cv2.FaceDetectorYN.create(yp, "", (480, 270), 0.5, 0.3, 5)
+            det = cv2.FaceDetectorYN.create(yp, "", (480, 270), 0.65, 0.3, 5)
             return "yunet", det
         except Exception:
             pass
@@ -368,8 +398,78 @@ def _load_face_detector(cv2):
     return None, None
 
 
-def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
-    """ffmpeg crop-x expression that follows the main face (times remapped to the trimmed clip)."""
+def track_face_centers(samples: list[tuple[float, list[tuple[float, float]]]],
+                       cuts: list[float] | tuple[float, ...] = (),
+                       dead_zone: float = 0.04) -> list[tuple[float, float]]:
+    """Convert raw per-timestamp face detections [(t_out, [(cx, area), ...])] into crop keyframes.
+
+    - Prefers speaker continuity (nearest to previous center unless a new face is >1.6x larger for 2 samples).
+    - Holds still inside `dead_zone` to eliminate talking-head micro-jitter.
+    - Resets and emits a step jump at scene `cuts` instead of panning across cuts.
+    """
+    if not samples:
+        return []
+    ordered_cuts = sorted(c for c in cuts if c > 0.0)
+    buckets: list[tuple[float, list]] = []
+    cur_start = 0.0
+    cur_bucket: list = []
+    cut_idx = 0
+    for t_out, faces in sorted(samples, key=lambda x: x[0]):
+        while cut_idx < len(ordered_cuts) and t_out >= ordered_cuts[cut_idx]:
+            if cur_bucket:
+                buckets.append((cur_start, cur_bucket))
+                cur_bucket = []
+            cur_start = ordered_cuts[cut_idx]
+            cut_idx += 1
+        cur_bucket.append((t_out, faces))
+    if cur_bucket:
+        buckets.append((cur_start, cur_bucket))
+
+    keyframes: list[tuple[float, float]] = []
+    for b_idx, (cut_t, bucket) in enumerate(buckets):
+        prev_cx: float | None = None
+        locked_cx: float | None = None
+        switch_cand = 0
+        scene_kfs: list[tuple[float, float]] = []
+        for t_out, faces in bucket:
+            if not faces:
+                continue
+            if prev_cx is None or len(faces) == 1:
+                cx = max(faces, key=lambda f: f[1])[0]
+                switch_cand = 0
+            else:
+                nearest = min(faces, key=lambda f: abs(f[0] - prev_cx))
+                largest = max(faces, key=lambda f: f[1])
+                if largest[0] == nearest[0] or largest[1] <= nearest[1] * 1.6:
+                    cx = nearest[0]
+                    switch_cand = 0
+                else:
+                    switch_cand += 1
+                    if switch_cand >= 2:
+                        cx = largest[0]
+                        switch_cand = 0
+                    else:
+                        cx = nearest[0]
+            prev_cx = cx
+            if locked_cx is None or abs(cx - locked_cx) >= dead_zone:
+                locked_cx = cx
+                scene_kfs.append((t_out, locked_cx))
+
+        if not scene_kfs:
+            continue
+        if keyframes and b_idx > 0:
+            # Snap cleanly at the scene cut instead of sliding from the previous speaker
+            jump_t = max(keyframes[-1][0] + 0.001, min(cut_t, scene_kfs[0][0] - 0.001))
+            if jump_t > keyframes[-1][0] and jump_t < scene_kfs[0][0]:
+                keyframes.append((jump_t, keyframes[-1][1]))
+                keyframes.append((scene_kfs[0][0], scene_kfs[0][1]))
+                scene_kfs = scene_kfs[1:]
+        keyframes.extend(scene_kfs)
+    return keyframes
+
+
+def face_expr(path: str, s0: float, dur: float, ivs, scenes=()) -> str | None:
+    """ffmpeg crop-x expression that follows the active face (scene-aware, dead-zoned, remapped)."""
     try:
         import cv2
         kind, det = _load_face_detector(cv2)
@@ -378,40 +478,76 @@ def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
         cap = cv2.VideoCapture(str(path))
         if not cap.isOpened():
             return None
-        pts, t, step = [], 0.0, max(0.5, min(1.0, dur / 50))
+
+        cuts_rel = sorted(float(sc) - s0 for sc in (scenes or ()) if s0 + 0.5 < float(sc) < s0 + dur - 0.5)
+        base_step = max(0.5, min(1.0, dur / 50))
+        times_set: set[float] = set()
+        t = 0.0
+        while t < dur:
+            times_set.add(round(t, 3))
+            t += base_step
+        # Extra post-cut samples to handle ~0.5s fps=2 scene detection tolerance
+        for sc in cuts_rel:
+            for dt in (0.15, 0.40, 0.65):
+                if 0.0 <= sc + dt < dur:
+                    times_set.add(round(sc + dt, 3))
+        pending = sorted(times_set)
+
+        samples: list[tuple[float, list[tuple[float, float]]]] = []
+        last_primary_cx: float | None = None
+        seen_extra: set[float] = set()
         try:
-            while t < dur:
+            idx = 0
+            while idx < len(pending):
+                t = pending[idx]
+                idx += 1
                 cap.set(cv2.CAP_PROP_POS_MSEC, (s0 + t) * 1000)
                 ok, fr = cap.read()
-                if ok and fr is not None:
-                    h, w = fr.shape[:2]
-                    if w > 0 and h > 0:
-                        th = max(1, int(h * 480 / w))
-                        resized = cv2.resize(fr, (480, th))
-                        if kind == "yunet":
-                            det.setInputSize((480, th))
-                            _, faces = det.detect(resized)
-                            if faces is not None and len(faces):
-                                best = max(faces, key=lambda r: float(r[2]) * float(r[3]))
-                                if best[2] > 0:
-                                    cx = (float(best[0]) + float(best[2]) / 2.0) / 480.0
-                                    pts.append((t, max(0.0, min(1.0, cx))))
-                        else:
-                            g = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
-                            faces = det.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
-                            if len(faces):
-                                x, _, fw, _ = max(faces, key=lambda r: r[2] * r[3])
-                                pts.append((t, max(0.0, min(1.0, (x + fw / 2) / 480.0))))
-                t += step
+                if not ok or fr is None:
+                    continue
+                h, w = fr.shape[:2]
+                if w <= 0 or h <= 0:
+                    continue
+                th = max(1, int(h * 480 / w))
+                resized = cv2.resize(fr, (480, th))
+                frame_area = 480.0 * th
+                faces_out: list[tuple[float, float]] = []
+                if kind == "yunet":
+                    det.setInputSize((480, th))
+                    _, faces = det.detect(resized)
+                    if faces is not None:
+                        for r in faces:
+                            area = float(r[2]) * float(r[3])
+                            if r[2] > 0 and area >= 0.002 * frame_area:
+                                cx = max(0.0, min(1.0, (float(r[0]) + float(r[2]) / 2.0) / 480.0))
+                                faces_out.append((cx, area))
+                else:
+                    g = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+                    faces = det.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
+                    for x, _, fw, fh_box in faces:
+                        area = float(fw) * float(fh_box)
+                        if area >= 0.002 * frame_area:
+                            faces_out.append((max(0.0, min(1.0, (x + fw / 2) / 480.0)), area))
+
+                samples.append((remap(t, ivs), faces_out))
+                if faces_out:
+                    top_cx = max(faces_out, key=lambda f: f[1])[0]
+                    # Sample faster around abrupt position jumps so speaker switches settle quickly
+                    if (last_primary_cx is not None and abs(top_cx - last_primary_cx) > 0.18
+                            and round(t + 0.25, 3) not in seen_extra and t + 0.25 < dur):
+                        extra_t = round(t + 0.25, 3)
+                        seen_extra.add(extra_t)
+                        pending.insert(idx, extra_t)
+                    last_primary_cx = top_cx
         finally:
             cap.release()
     except Exception:
         return None
-    if len(pts) < 3:
+
+    cuts_out = [remap(sc, ivs) for sc in cuts_rel]
+    k = track_face_centers(samples, cuts=cuts_out)
+    if len(k) < 2:
         return None
-    cs = [c for _, c in pts]
-    k = [(remap(pts[i][0], ivs), sum(cs[max(i - 2, 0):i + 3]) / len(cs[max(i - 2, 0):i + 3]))
-         for i in range(len(pts))]
     expr = f"{k[-1][1]:.3f}"
     for (t0, c0), (t1, c1) in reversed(list(zip(k, k[1:]))):
         if t1 > t0:
@@ -419,9 +555,162 @@ def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
     return f"min(max(({expr})*iw-ow/2,0),iw-ow)"
 
 
-def build_layout(o: dict, src="[vc]", trackx=None):
+def _median(vals: list[float]) -> float:
+    s = sorted(vals)
+    m = len(s) // 2
+    return s[m] if len(s) % 2 else 0.5 * (s[m - 1] + s[m])
+
+
+def _stdev(vals: list[float]) -> float:
+    if len(vals) < 2:
+        return 0.0
+    mean = sum(vals) / len(vals)
+    return (sum((x - mean) ** 2 for x in vals) / len(vals)) ** 0.5
+
+
+def split2_plan(src: str, s0: float, dur: float, ivs, scenes=()) -> dict:
+    """Detect stable left/right speaker positions per scene for split2; fall back to center/zoom if unstable."""
+    import cv2
+
+    cuts = sorted(float(sc) - s0 for sc in (scenes or ()) if s0 + 0.5 < float(sc) < s0 + dur - 0.5)
+    raw_scenes = []
+    prev = 0.0
+    for c in cuts:
+        raw_scenes.append((prev, c))
+        prev = c
+    raw_scenes.append((prev, dur))
+
+    det_info = None
+    scene_entries = []
+    try:
+        det_info = _load_face_detector(cv2)
+        if not det_info:
+            return {"fallback": "zoom"}
+        kind, det = det_info
+        cap = cv2.VideoCapture(str(src))
+        if not cap.isOpened():
+            return {"fallback": "zoom"}
+        try:
+            for sa, sb in raw_scenes:
+                span = sb - sa
+                if span < 0.2:
+                    continue
+                n_samples = min(8, max(3, int(span / 0.8)))
+                step = span / (n_samples + 1)
+                left_xs, right_xs, single_xs = [], [], []
+                for k in range(1, n_samples + 1):
+                    t = sa + k * step
+                    cap.set(cv2.CAP_PROP_POS_MSEC, (s0 + t) * 1000.0)
+                    ok, fr = cap.read()
+                    if not ok or fr is None:
+                        continue
+                    fh, fw = fr.shape[:2]
+                    th = max(2, int(round(fh * 480 / fw)))
+                    resized = cv2.resize(fr, (480, th))
+                    frame_area = 480.0 * th
+                    boxes = []
+                    if kind == "yunet":
+                        det.setInputSize((480, th))
+                        _, faces = det.detect(resized)
+                        if faces is not None:
+                            for r in faces:
+                                area = float(r[2]) * float(r[3])
+                                if r[2] > 0 and area >= 0.002 * frame_area:
+                                    cx = max(0.0, min(1.0, (float(r[0]) + float(r[2]) / 2.0) / 480.0))
+                                    boxes.append((area, cx))
+                    else:
+                        g = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+                        faces = det.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
+                        for x, _, w_box, h_box in faces:
+                            area = float(w_box) * float(h_box)
+                            if area >= 0.002 * frame_area:
+                                cx = max(0.0, min(1.0, (x + w_box / 2.0) / 480.0))
+                                boxes.append((area, cx))
+                    if len(boxes) >= 2:
+                        top2 = sorted(boxes, key=lambda b: b[0], reverse=True)[:2]
+                        top2.sort(key=lambda b: b[1])
+                        lx, rx = top2[0][1], top2[1][1]
+                        if (rx - lx) >= 0.20 and lx < 0.55 and rx > 0.45:
+                            left_xs.append(lx)
+                            right_xs.append(rx)
+                        single_xs.append(max(boxes, key=lambda b: b[0])[1])
+                    elif len(boxes) == 1:
+                        single_xs.append(boxes[0][1])
+
+                out_a = remap(sa, ivs)
+                out_b = remap(sb, ivs)
+                if out_b - out_a < 0.05:
+                    continue
+                if (len(left_xs) >= max(2, n_samples // 2)
+                        and _stdev(left_xs) <= 0.10 and _stdev(right_xs) <= 0.10):
+                    scene_entries.append({
+                        "start": out_a, "end": out_b, "mode": "split",
+                        "lx": _median(left_xs), "rx": _median(right_xs),
+                    })
+                elif len(single_xs) >= 2 and _stdev(single_xs) <= 0.14:
+                    scene_entries.append({
+                        "start": out_a, "end": out_b, "mode": "single",
+                        "cx": _median(single_xs),
+                    })
+                else:
+                    scene_entries.append({"start": out_a, "end": out_b, "mode": "fallback", "cx": 0.5})
+        finally:
+            cap.release()
+    except Exception:
+        return {"fallback": "zoom"}
+
+    if not scene_entries:
+        return {"fallback": "zoom"}
+    if not any(s["mode"] == "split" for s in scene_entries):
+        singles = [s["cx"] for s in scene_entries if s["mode"] == "single"]
+        if singles:
+            return {"fallback": "center", "cx": _median(singles)}
+        return {"fallback": "zoom"}
+    return {"fallback": None, "scenes": scene_entries}
+
+
+def _split2_pair(src: str, lx: float, rx: float, out_tag: str) -> str:
+    return (
+        f"{src}split=2[{out_tag}t][{out_tag}b];"
+        f"[{out_tag}t]crop=ih*9/8:ih:'min(max(iw*{lx:.3f}-ow/2,0),iw-ow)':0,scale=1080:960[{out_tag}st];"
+        f"[{out_tag}b]crop=ih*9/8:ih:'min(max(iw*{rx:.3f}-ow/2,0),iw-ow)':0,scale=1080:960[{out_tag}sb];"
+        f"[{out_tag}st][{out_tag}sb]vstack[{out_tag}];"
+    )
+
+
+def build_layout(o: dict, src="[vc]", trackx=None, split_plan=None):
     """Vertical 1080x1920 layout. Returns (graph ending in [s], y position of the hook title)."""
     layout = o.get("layout", "fit")
+    if layout == "split2":
+        if split_plan and split_plan.get("fallback") == "center":
+            o2 = {**o, "layout": "center", "cx": split_plan.get("cx", o.get("cx", 0.5))}
+            return build_layout(o2, src=src, trackx=trackx)
+        if split_plan and split_plan.get("fallback") == "zoom":
+            return build_layout({**o, "layout": "zoom"}, src=src)
+        sc_list = (split_plan or {}).get("scenes") or []
+        if len(sc_list) <= 1:
+            sc0 = sc_list[0] if sc_list else {"lx": 0.25, "rx": 0.75}
+            return _split2_pair(src, sc0.get("lx", 0.25), sc0.get("rx", 0.75), "s"), 960
+        n_sc = len(sc_list)
+        g = f"{src}split={n_sc}" + "".join(f"[sc{i}]" for i in range(n_sc)) + ";"
+        for i, sc in enumerate(sc_list):
+            ta, tb = sc["start"], sc["end"]
+            g += f"[sc{i}]trim=start={ta:.3f}:end={tb:.3f},setpts=PTS-STARTPTS[sct{i}];"
+            if sc["mode"] == "split":
+                g += _split2_pair(f"[sct{i}]", sc["lx"], sc["rx"], f"seg{i}")
+            elif sc["mode"] == "single":
+                cx = sc.get("cx", 0.5)
+                g += f"[sct{i}]crop=ih*9/16:ih:(iw-ih*9/16)*{cx:.3f}:0,scale=1080:1920[seg{i}];"
+            else:
+                g += (
+                    f"[sct{i}]split=2[zbg{i}][zfg{i}];"
+                    f"[zbg{i}]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+                    f"boxblur=6:2,scale=1080:1920,eq=brightness=-0.15[zbgb{i}];"
+                    f"[zfg{i}]scale=-2:1350,crop='min(iw,1080)':1350[zfgs{i}];"
+                    f"[zbgb{i}][zfgs{i}]overlay=(W-w)/2:(H-h)/2[seg{i}];"
+                )
+        g += "".join(f"[seg{i}]" for i in range(n_sc)) + f"concat=n={n_sc}:v=1:a=0[s];"
+        return g, 960
     if layout == "stack":
         cam = o.get("cam", "br")
         cw, ch = float(o.get("cam_w", 0.25)), float(o.get("cam_h", 0.25))
@@ -527,7 +816,7 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     rel = []
     for w in words:
         if w["start"] >= s0 - 0.01 and w["end"] <= s0 + dur + 0.01:
-            rel.append({"word": w["word"], "start": max(w["start"] - s0, 0.0), "end": max(w["end"] - s0, 0.05)})
+            rel.append({**w, "start": max(w["start"] - s0, 0.0), "end": max(w["end"] - s0, 0.05)})
 
     # cut dead air between sentences (never trims a clip down to almost nothing)
     ivs = [(0.0, dur)]
@@ -542,13 +831,21 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
             ivs = [(0.0, dur)]
     dur_out = sum(b - a for a, b in ivs)
     if len(ivs) > 1:
-        rel = [{"word": w["word"], "start": remap(w["start"], ivs), "end": remap(w["end"], ivs)} for w in rel]
+        rel = [{**w, "start": remap(w["start"], ivs), "end": remap(w["end"], ivs)} for w in rel]
 
     style_key = opts.get("style", "hormozi")
     st = STYLES.get(style_key, STYLES["hormozi"])
     emph = {k.strip().lower() for k in str(opts.get("keywords", "")).split(",") if k.strip()}
-    trackx = face_expr(src, s0, dur, ivs) if (opts.get("track") and opts.get("layout", "fit") == "center") else None
-    layout, hook_y = build_layout(opts, trackx=trackx)
+    split_plan = None
+    trackx = None
+    clip_scenes = opts.get("scenes") or ()
+    if opts.get("layout", "fit") == "split2":
+        split_plan = split2_plan(src, s0, dur, ivs, scenes=clip_scenes)
+        if split_plan.get("fallback") == "center" and opts.get("track", True):
+            trackx = face_expr(src, s0, dur, ivs, scenes=clip_scenes)
+    elif opts.get("track") and opts.get("layout", "fit") == "center":
+        trackx = face_expr(src, s0, dur, ivs, scenes=clip_scenes)
+    layout, hook_y = build_layout(opts, trackx=trackx, split_plan=split_plan)
     sub_y = int(opts.get("sub_y") or (1320 if opts.get("layout", "fit") == "fit" else 1360))
 
     switches = []
@@ -566,9 +863,10 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
                        f"[p0][pz]overlay=enable='{times}'[sp];")
 
     ass = Path(work) / (Path(out).stem + ".ass")
+    sub_font = sub_font_for_text(rel, hook, str(opts.get("translate_to") or ""))
     ass.write_text(make_ass(rel if opts.get("subs", True) else [], sub_y, hook, hook_y,
                             opts.get("words_per_line", 3), opts.get("cta", ""), dur_out,
-                            style=style_key, emph=emph), encoding="utf-8")
+                            style=style_key, emph=emph, sub_font=sub_font), encoding="utf-8")
 
     fade_out = max(dur_out - 0.3, 0)
     sub = f"subtitles='{ff_path(ass)}':fontsdir='{ff_path(tools.fonts_dir())}'"
@@ -585,17 +883,21 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     fc = pre_graph(ivs, audio) + layout + tail
     maps = ["-map", "[v]"]
     music_in = []
-    if audio:   # voice clean-up, optional music & whoosh SFX, and dynamic loudness levelling
+    if audio:   # voice clean-up, optional sidechain-ducked music & whoosh SFX, and dynamic loudness levelling
         fmt = "aformat=sample_rates=48000:channel_layouts=stereo"
         fc += f";[ac]highpass=f=70,acompressor=threshold=0.125:ratio=3:attack=5:release=80,{fmt}[va]"
-        ins = "[va]"
         mp = pick_music(str(opts.get("music", "")).strip())
         if mp:
             mvol = max(0.0, min(float(opts.get("music_vol", 0.12)), 1.0))
+            duck_vol = min(max(mvol * 1.4, mvol), 1.0)
             music_in = ["-stream_loop", "-1", "-i", mp]
-            fc += (f";[1:a]{fmt},atrim=duration={dur_out:.2f},volume={mvol},"
-                   f"afade=t=in:d=1,afade=t=out:st={max(dur_out - 1.5, 0):.2f}:d=1.2[mu]")
-            ins += "[mu]"
+            fc += (f";[va]asplit=2[va_mix][va_sc]"
+                   f";[1:a]{fmt},atrim=duration={dur_out:.2f},volume={duck_vol:.3f},"
+                   f"afade=t=in:d=1,afade=t=out:st={max(dur_out - 1.5, 0):.2f}:d=1.2[mu]"
+                   f";[mu][va_sc]sidechaincompress=threshold=0.05:ratio=3.5:attack=25:release=350[mu_duck]")
+            ins = "[va_mix][mu_duck]"
+        else:
+            ins = "[va]"
         if opts.get("sfx") and switches:
             svol = max(0.0, min(float(opts.get("sfx_vol", 0.5)), 1.5))
             for k, t_sw in enumerate(switches[:12]):

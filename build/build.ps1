@@ -66,6 +66,9 @@ if ($RunTests) {
 }
 
 Run "Build ClipApp.exe" { .\.venv\Scripts\python -m PyInstaller build\clipapp.spec --noconfirm --distpath dist --workpath build\work }
+New-Item -ItemType Directory -Force -Path Output | Out-Null
+$exeHash = (Get-FileHash "dist\ClipApp\ClipApp.exe" -Algorithm SHA256).Hash.ToLower()
+"$exeHash  ClipApp.exe" | Set-Content -Encoding ascii "Output\ClipApp.exe.sha256"
 
 $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source
 if (-not $iscc) { $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" }
@@ -77,4 +80,6 @@ if (-not (Test-Path $iscc)) {
 $appVer = (& .\.venv\Scripts\python -c "from app.config import VERSION; print(VERSION)" 2>$null).Trim()
 if (-not $appVer) { Write-Host "FAILED: Could not read VERSION from app/config.py." -ForegroundColor Red; exit 1 }
 Run "Build installer ($appVer)" { & $iscc "/DAppVersion=$appVer" build\installer.iss }
-Write-Host "`nDONE. Installer: $root\Output\ClipApp-Setup.exe" -ForegroundColor Green
+$setupHash = (Get-FileHash "Output\ClipApp-Setup.exe" -Algorithm SHA256).Hash.ToLower()
+"$setupHash  ClipApp-Setup.exe" | Set-Content -Encoding ascii "Output\ClipApp-Setup.exe.sha256"
+Write-Host "`nDONE. Installer: $root\Output\ClipApp-Setup.exe (SHA256: $setupHash)" -ForegroundColor Green
