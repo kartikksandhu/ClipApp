@@ -1,7 +1,7 @@
 """Local LLM subtitle translation for caption groups (preserving group timing spans)."""
 from . import ollama_mgr, render
 
-SUPPORTED_LANGUAGES = ("English", "Spanish", "Hindi", "French", "Portuguese")
+SUPPORTED_LANGUAGES = ("English", "Spanish", "Hindi", "Hinglish", "French", "Portuguese")
 
 _SCHEMA = {
     "type": "object",
@@ -27,8 +27,15 @@ def translate_groups(tier, groups_text: list[str], target_lang: str,
     for i in range(0, len(groups_text), batch_size):
         batch = groups_text[i:i + batch_size]
         numbered = "\n".join(f"{idx + 1}. {txt}" for idx, txt in enumerate(batch))
+        if target_lang == "Hinglish":
+            style_hint = (
+                "Write natural Romanized Hinglish (Hindi mixed with common English words, "
+                "strictly using the Latin A-Z alphabet — never Devanagari script, e.g. 'Yeh trick sach mein kaam karti hai')."
+            )
+        else:
+            style_hint = f"Translate each numbered caption line into {target_lang}."
         system = (
-            f"You are a concise subtitle translator. Translate each numbered caption line into {target_lang}. "
+            f"You are a concise subtitle translator. {style_hint} "
             "Keep each line short and natural for vertical video captions. "
             "Return JSON with a 'lines' array of the exact same length and order as the input."
         )

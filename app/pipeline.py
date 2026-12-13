@@ -54,6 +54,7 @@ def expand_sources(raw_sources: list[str], max_items: int = 10) -> dict:
             try:
                 cmd = [
                     tools.ensure_ytdlp(), "--flat-playlist", "--no-warnings",
+                    *tools.ytdlp_js_args(),
                     "--playlist-end", str(cap - len(items)), "-J", src,
                 ]
                 r = subprocess.run(cmd, capture_output=True, text=True, timeout=45,
@@ -94,6 +95,7 @@ def download(job, url: str, workdir: Path, tier) -> Path:
 
     def attempt():
         cmd = [tools.ensure_ytdlp(), "--no-playlist", "--newline", "--no-colors",
+               *tools.ytdlp_js_args(),
                "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b", "-S", "vcodec:h264,acodec:aac",
                "--merge-output-format", "mp4", "--ffmpeg-location", str(Path(tools.find_ffmpeg()).parent),
                "--progress-template", "download:PCT %(progress._percent_str)s",

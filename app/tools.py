@@ -66,6 +66,24 @@ def fonts_dir() -> str:
     return str(bundle_dir() / "assets" / "fonts")
 
 
+def find_deno() -> str | None:
+    cand = bundle_dir() / "tools" / _exe("deno")
+    if cand.exists():
+        return str(cand)
+    return shutil.which("deno")
+
+
+def ytdlp_js_args() -> list[str]:
+    """Return yt-dlp --js-runtimes flag pointing to bundled deno (or system deno/node) when available."""
+    deno = find_deno()
+    if deno:
+        return ["--js-runtimes", f"deno:{deno}"]
+    node = shutil.which("node")
+    if node:
+        return ["--js-runtimes", f"node:{node}"]
+    return []
+
+
 def ensure_ytdlp() -> str:
     """Returns a writable copy of yt-dlp (so it can update itself)."""
     config.ensure_dirs()

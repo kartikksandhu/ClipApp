@@ -108,7 +108,7 @@ Open the **Transcript** tab to search spoken lines, click any start and end segm
 ### Editing Styles & Audio Polish
 - **6 Caption Styles:** `Bold Impact`, `Neon Pill`, `Retention Red`, `Clean Editorial`, `Cinema Warm`, and `Podcast Box`, plus standalone color grades (`Preset`, `None`, `Vivid`, `Cinema`, `B&W`).
 - **Smart Captions:** Word-by-word active highlighting, orange keyword/number emphasis, optional dead-air trimming, punch-in zooms, and whoosh SFX.
-- **Subtitle Translation (Local Only):** Keep **Original**, translate into **English** via Whisper's built-in translate mode, or translate into **Spanish**, **Hindi** (using bundled `Noto Sans Devanagari`), **French**, or **Portuguese** via your local Ollama model with per-group caption highlights.
+- **Subtitle Translation (Local Only):** Keep **Original**, translate into **English** via Whisper's built-in translate mode, or translate into **Spanish**, **Hindi** (using bundled `Noto Sans Devanagari`), **Hinglish** (Romanized Hindi + English), **French**, or **Portuguese** via your local Ollama model with per-group caption highlights.
 - **Voice & Music Leveling:** Background music automatically ducks under speech via `sidechaincompress` and mixes cleanly with voice loudness leveling.
 
 ---

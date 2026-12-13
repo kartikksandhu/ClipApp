@@ -529,6 +529,8 @@ def test_subtitle_translation_hindi_spanish_and_english(monkeypatch, home, sampl
 
     def fake_chat_json(model, system, user, num_ctx, **kw):
         seen_num_ctx.append(num_ctx)
+        if "Hinglish" in system:
+            return {"lines": ["Namaste duniya aaj"]}
         if "Hindi" in system:
             return {"lines": ["नमस्ते दुनिया आज"]}
         return {"lines": ["Hola mundo hoy"]}
@@ -543,6 +545,11 @@ def test_subtitle_translation_hindi_spanish_and_english(monkeypatch, home, sampl
     ass_hi = render.make_ass(hi_words, 1320, "नमस्ते", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(hi_words, "नमस्ते", "Hindi"))
     assert "Style: Sub,Noto Sans Devanagari," in ass_hi
     assert "नमस्ते दुनिया आज" in ass_hi
+
+    hl_words = translate.translate_clip_words(words, 0.0, 5.0, 3, "Hinglish", tier)
+    ass_hl = render.make_ass(hl_words, 1320, "Check this", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(hl_words, "Check this", "Hinglish"))
+    assert "Style: Sub,Montserrat," in ass_hl
+    assert "NAMASTE DUNIYA AAJ" in ass_hl
 
     es_words = translate.translate_clip_words(words, 0.0, 5.0, 3, "Spanish", tier)
     ass_es = render.make_ass(es_words, 1320, "Hola", 300, 3, dur=6.0, sub_font=render.sub_font_for_text(es_words, "Hola", "Spanish"))
@@ -792,6 +799,10 @@ def test_session_recovery_meta_patch_preview_frame_and_open_logs(monkeypatch, ho
     assert opened == [str(config.LOG_DIR)]
 
     # 4) Verify main.tools is imported (no NameError in desktop launch) & test output stays isolated
-    from app import main
+    from app import main, tools
     assert (main.tools.bundle_dir() / "assets" / "logo.ico").is_file()
     assert str(tmp_path) in config.load_settings()["output_dir"]
+
+    # 5) Verify ytdlp_js_args returns valid --js-runtimes flag when deno/node is present
+    js_args = tools.ytdlp_js_args()
+    assert js_args == [] or (len(js_args) == 2 and js_args[0] == "--js-runtimes")

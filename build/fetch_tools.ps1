@@ -18,4 +18,13 @@ $exe = Get-ChildItem $ex -Recurse -Filter ffmpeg.exe | Select-Object -First 1
 Copy-Item $exe.FullName (Join-Path $tools "ffmpeg.exe") -Force
 $lic = Get-ChildItem $ex -Recurse -Filter LICENSE* | Select-Object -First 1
 if ($lic) { Copy-Item $lic.FullName (Join-Path $tools "FFMPEG-LICENSE.txt") -Force }
+
+Write-Host "Downloading deno (YouTube JS runtime for yt-dlp)..."
+$dzip = Join-Path $env:TEMP "deno.zip"
+$dex = Join-Path $env:TEMP "deno_extract"
+if (Test-Path $dex) { Remove-Item -Recurse -Force $dex }
+Invoke-WebRequest "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip" -OutFile $dzip
+Expand-Archive $dzip -DestinationPath $dex
+$dexe = Get-ChildItem $dex -Recurse -Filter deno.exe | Select-Object -First 1
+if ($dexe) { Copy-Item $dexe.FullName (Join-Path $tools "deno.exe") -Force }
 Write-Host "Done. Tools are in $tools"
