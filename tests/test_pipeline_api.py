@@ -253,6 +253,12 @@ def test_youtube_config_and_scheduled_upload(sample_video, monkeypatch):
     assert up.status_code == 200 and uploaded and uploaded[0][2] == 2.0 and uploaded[0][3] == 4.0
     assert c.post("/api/youtube/disconnect").json()["connected"] is False
 
+    # Reject Web application OAuth JSON (e.g. n8n credentials) with a clear Desktop app guidance message
+    web_json = json.dumps({"web": {"client_id": "x.apps.googleusercontent.com", "client_secret": "sec",
+                                   "redirect_uris": ["http://localhost:5678/rest/oauth2-credential/callback"]}})
+    bad_cfg = c.post("/api/youtube/config", json={"raw_json": web_json})
+    assert bad_cfg.status_code == 400 and "Desktop app" in bad_cfg.json()["detail"]
+
 
 def test_studio_prefs_persistence_and_reset(sample_video):
     import app.pipeline as pipeline

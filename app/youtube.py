@@ -45,9 +45,16 @@ def save_client_config(client_id: str = "", client_secret: str = "", raw_json: s
             raise ValueError(f"Invalid JSON: {exc}") from exc
         if not isinstance(data, dict):
             raise ValueError("Client secrets JSON must be an object.")
-        if "installed" in data or "web" in data:
+        if "installed" in data:
             cfg = data
-            sec = cfg.get("installed") or cfg.get("web") or {}
+            sec = cfg.get("installed") or {}
+        elif "web" in data:
+            raise ValueError(
+                "This is a 'Web application' client_secrets.json (like n8n uses). "
+                "Google blocks loopback Desktop sign-in on Web clients. "
+                "In Google Cloud Console -> Clients/Credentials -> Create OAuth client ID, "
+                "choose 'Desktop app' and import that JSON instead."
+            )
         elif "client_id" in data and "client_secret" in data:
             sec = data
             cfg = {"installed": data}
@@ -125,10 +132,23 @@ def status() -> dict:
         }
 
 
+def _validate_desktop_client_file() -> None:
+    try:
+        data = json.loads(client_file().read_text(encoding="utf-8"))
+    except Exception:
+        return
+    if isinstance(data, dict) and "web" in data and "installed" not in data:
+        raise RuntimeError(
+            "Saved OAuth credentials are for a 'Web application' client (not a Desktop app). "
+            "In Google Cloud Console, create an OAuth client ID of type 'Desktop app' and re-import its JSON."
+        )
+
+
 def start_auth() -> bool:
     """Start the local loopback browser OAuth flow in the background."""
     if not is_configured():
         raise RuntimeError("Add your Google OAuth Client ID & Secret first.")
+    _validate_desktop_client_file()
     with _AUTH_LOCK:
         if _AUTH_STATE["running"]:
             return False
