@@ -4,7 +4,8 @@ import os
 
 root = os.path.abspath(os.path.join(SPECPATH, ".."))
 datas, binaries, hidden = [], [], []
-for pkg in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime", "webview"):
+for pkg in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime", "webview",
+            "cv2", "googleapiclient", "google_auth_oauthlib", "google.auth"):
     try:
         d, b, h = collect_all(pkg)
         datas += d; binaries += b; hidden += h
@@ -12,7 +13,7 @@ for pkg in ("faster_whisper", "ctranslate2", "av", "tokenizers", "onnxruntime", 
         pass
 hidden += collect_submodules("app")
 hidden += ["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto", "uvicorn.lifespan.on",
-           "webview.platforms.edgechromium"]
+           "webview.platforms.edgechromium", "googleapiclient.discovery", "google_auth_oauthlib.flow"]
 datas += [(os.path.join(root, "app", "ui"), os.path.join("app", "ui")),
           (os.path.join(root, "assets"), "assets"),
           (os.path.join(root, "tools"), "tools")]

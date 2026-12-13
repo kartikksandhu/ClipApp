@@ -166,10 +166,9 @@ def test_full_pipeline_with_ai_tier(sample_video, monkeypatch):
     monkeypatch.setattr(ollama_mgr, "ensure_running", lambda *a, **k: events.append("start"))
     monkeypatch.setattr(ollama_mgr, "unload", lambda m: events.append("unload"))
 
-    def fake_chat(model, system, user, num_ctx, timeout=0, temperature=0.3):
-        if "Return only JSON in this shape" in user:                      # stage A: find the moments
-            t = [float(x) for x in __import__("re").findall(r"\[([\d.]+)-", user)]
-            return {"clips": [{"start": t[0], "end": t[0] + 30, "score": 9, "why": "x"}]}
+    def fake_chat(model, system, user, num_ctx, timeout=0, temperature=0.3, **kw):
+        if "first_line" in user:                                          # stage A: find the moments
+            return {"clips": [{"first_line": 0, "last_line": 4, "hook": 9, "payoff": 9, "standalone": 8, "emotion": 8}]}
         events.append("metadata")                                         # stage B: titles etc.
         return {"title": "The mistake that cost three million", "hook": "Never ship on Friday", "description": "A costly lesson.\nLearn what to avoid.",
                 "hashtags": ["startups", "lessons"], "tags": ["shipping", "mistakes"]}
@@ -183,3 +182,69 @@ def test_full_pipeline_with_ai_tier(sample_video, monkeypatch):
     assert c["title"] == "The mistake that cost three million" and c["hook"] == "Never ship on Friday" and c["source"] == "ai"
     assert "#startups #lessons #Shorts" in c["description"]
     assert events.index("metadata") < events.index("unload")             # model freed only after the AI work is done
+
+
+def test_transcript_cache_reuse_and_clear(sample_video):
+    import app.pipeline as pipeline
+    from app import config
+    from app.jobs import Job
+    from app.server import app
+    from fastapi.testclient import TestClient
+
+    setup_ready("lite")
+    calls = {"n": 0}
+
+    def counted_transcribe(job, src, tier, hw, glossary=""):
+        calls["n"] += 1
+        return fake_transcribe(job, src, tier, hw, glossary)
+
+    pipeline.transcribe = counted_transcribe
+    pipeline.run_job(Job(str(sample_video), {"layout": "fit", "clips": 1, "min_len": 20, "max_len": 40}))
+    assert calls["n"] == 1
+    pipeline.run_job(Job(str(sample_video), {"layout": "zoom", "clips": 1, "min_len": 20, "max_len": 40}))
+    assert calls["n"] == 1                                               # reused transcript cache
+    assert any(config.CACHE_DIR.glob("tr_*.transcript.json"))
+
+    c = TestClient(app)
+    res = c.post("/api/cache/clear")
+    assert res.status_code == 200 and not list(config.CACHE_DIR.iterdir())
+
+
+def test_youtube_config_and_scheduled_upload(sample_video, monkeypatch):
+    import app.pipeline as pipeline
+    from app import youtube
+    from app.server import app
+    from fastapi.testclient import TestClient
+
+    setup_ready("lite")
+    pipeline.transcribe = fake_transcribe
+    c = TestClient(app)
+
+    assert c.get("/api/youtube/status").json()["configured"] is False
+    assert c.post("/api/youtube/config", json={"client_id": "id-1", "client_secret": "sec-1"}).json()["configured"] is True
+
+    monkeypatch.setattr(youtube, "get_credentials", lambda: object())
+    uploaded = []
+
+    def fake_start_upload(job, items, first_hrs=0.0, gap_hrs=0.0):
+        uploaded.append((job.id, items, first_hrs, gap_hrs))
+        return {"id": "up1", "job_id": job.id, "status": "done", "progress": 1.0, "message": "ok", "results": [], "error": ""}
+
+    monkeypatch.setattr(youtube, "start_upload", fake_start_upload)
+    r = c.post("/api/jobs", json={"source": str(sample_video), "clips": 1, "min_len": 20, "max_len": 40, "layout": "zoom", "style": "boxed", "color": "bw"})
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    for _ in range(200):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in ("done", "error"):
+            break
+        time.sleep(0.2)
+    assert j["status"] == "done"
+
+    up = c.post(f"/api/jobs/{jid}/upload", json={
+        "items": [{"index": 0, "title": "My Short", "privacy": "public"}],
+        "first_publish_in_hours": 2.0,
+        "schedule_gap_hours": 4.0,
+    })
+    assert up.status_code == 200 and uploaded and uploaded[0][2] == 2.0 and uploaded[0][3] == 4.0
+    assert c.post("/api/youtube/disconnect").json()["connected"] is False

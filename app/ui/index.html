@@ -364,10 +364,10 @@ label.field-lbl{
 .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
 
 /* Layout thumbnails */
-.layout-picker{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.layout-picker{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .lcard{
   flex-direction:column;align-items:center;justify-content:center;gap:7px;
-  padding:10px 8px;min-height:84px;border-radius:var(--radius-md);
+  padding:10px 8px;min-height:80px;border-radius:var(--radius-md);
   background:var(--surface-2);border:1px solid var(--sep);text-align:center;
 }
 .lcard:hover{border-color:var(--sep-strong);background:var(--surface-3)}
@@ -384,6 +384,8 @@ label.field-lbl{
 .lthumb.stack::before{content:"";width:100%;height:34%;background:var(--ink-2);opacity:.9}
 .lthumb.stack::after{content:"";width:100%;height:66%;background:#2d3342;border-top:1px solid rgba(255,255,255,.2)}
 .lthumb.center{background:linear-gradient(180deg,var(--ink-2),#2d3342)}
+.lthumb.zoom{justify-content:center;align-items:center;background:linear-gradient(155deg,#2d3342,#16181f)}
+.lthumb.zoom::after{content:"";width:100%;height:26px;background:var(--ink-2);opacity:.88}
 .lcard-title{font-size:12px;font-weight:600;color:var(--ink);line-height:1.2}
 .lcard-sub{font-size:11px;color:var(--ink-3);line-height:1.2}
 
@@ -536,6 +538,16 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   transform:translateX(calc((var(--pan, 50%) - 50%) * -0.45));
   transition:transform .12s ease;
 }
+.pf-zoom{
+  position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);
+  height:70%;
+  background:
+    radial-gradient(circle at 50% 42%, rgba(255,255,255,.18), transparent 45%),
+    linear-gradient(145deg,#3b4c6e,#1d263b 55%,#4a3456 100%);
+  border-top:1px solid rgba(255,255,255,.12);
+  border-bottom:1px solid rgba(255,255,255,.12);
+  display:flex;align-items:center;justify-content:center;
+}
 
 .pf-progress{
   position:absolute;top:0;left:0;height:4px;width:62%;
@@ -567,6 +579,7 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   color:#FAF4E8;text-shadow:0 2px 6px rgba(0,0,0,.95);
 }
 .pf-captions .hl{color:#FFFF00}
+.pf-captions .emph{color:#FFA500;font-size:1.1em}
 .pf-cta{
   position:absolute;left:50%;bottom:10.5%;transform:translateX(-50%);z-index:4;
   color:#FFFFFF;font-size:11px;font-weight:700;padding:3px 9px;border-radius:4px;
@@ -706,24 +719,36 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   display:grid;place-items:center;padding:20px;
 }
 .sheet{
-  width:100%;max-width:520px;
+  width:100%;max-width:560px;max-height:88vh;display:flex;flex-direction:column;
   background:var(--surface);border-radius:var(--radius-lg);
   box-shadow:var(--shadow-sheet);overflow:hidden;
 }
 .sheet-hd{
-  padding:14px 18px;border-bottom:1px solid var(--sep);
+  flex-shrink:0;padding:14px 18px;border-bottom:1px solid var(--sep);
   display:flex;align-items:center;justify-content:space-between;gap:10px;
 }
 .sheet-hd h2{margin:0;font-size:15px;font-weight:600}
-.sheet-body{padding:18px;display:flex;flex-direction:column;gap:18px}
+.sheet-body{padding:18px;display:flex;flex-direction:column;gap:14px;overflow-y:auto;flex:1}
 .sheet-group{
   border:1px solid var(--sep);border-radius:var(--radius-md);background:var(--surface-2);
   padding:13px 14px;
 }
 .sheet-ft{
-  padding:12px 18px;border-top:1px solid var(--sep);background:var(--surface-2);
+  flex-shrink:0;padding:12px 18px;border-top:1px solid var(--sep);background:var(--surface-2);
   display:flex;align-items:center;justify-content:space-between;gap:10px;
 }
+.yt-bar{
+  padding:12px 16px;background:var(--surface);border-top:1px solid var(--sep);
+  display:flex;flex-direction:column;gap:10px;
+}
+.yt-sched-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
+.yt-sched-row input,.yt-sched-row select{width:auto;min-height:28px;padding:3px 8px;font-size:12px}
+.clip-tab input[type="checkbox"]{width:14px;height:14px;margin:0;accent-color:var(--accent);cursor:pointer}
+.meta-input{
+  width:100%;font-size:13px;padding:6px 9px;border-radius:var(--radius-sm);
+  background:var(--surface-2);border:1px solid var(--sep);color:var(--ink);font-family:inherit;
+}
+textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
 
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
@@ -834,6 +859,13 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
             <input type="number" id="max_len" class="num" min="15" max="180" value="60">
           </div>
         </div>
+        <div style="margin-top:8px">
+          <label class="field-lbl" for="min_score">
+            <span>AI Strictness (Min Score)</span>
+            <span class="num" id="minScoreReadout">6.5 / 10</span>
+          </label>
+          <input type="range" id="min_score" min="4" max="9" step="0.5" value="6.5">
+        </div>
       </div>
 
       <div class="section">
@@ -853,6 +885,11 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
             <div class="lthumb center" aria-hidden="true"></div>
             <span class="lcard-title">Center Crop</span>
             <span class="lcard-sub">Full-bleed 9:16</span>
+          </button>
+          <button type="button" class="lcard" data-layout="zoom" aria-pressed="false">
+            <div class="lthumb zoom" aria-hidden="true"></div>
+            <span class="lcard-title">Zoom Focus</span>
+            <span class="lcard-sub">Larger + Blur</span>
           </button>
         </div>
         <input type="hidden" id="layout" value="fit">
@@ -893,8 +930,18 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
         </div>
 
         <div id="centerWrap" class="context-box hidden">
+          <label class="toggle-row" style="margin-bottom:8px">
+            <span class="toggle-text">
+              <span>Face tracking crop</span>
+              <small>Follows main speaker automatically</small>
+            </span>
+            <span class="switch">
+              <input type="checkbox" id="track" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
           <label class="field-lbl" for="cxRange">
-            <span>Horizontal Crop Focus</span>
+            <span>Fallback Crop Focus</span>
             <span class="num" id="cxReadout">50% (Center)</span>
           </label>
           <input type="range" id="cxRange" min="0" max="100" value="50">
@@ -924,14 +971,30 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
             <span class="swatch" style="background:#141210;color:#FFB800">Aa</span>
             <span class="scard-text"><span class="scard-name">Cinema Warm</span><span class="scard-tag">Storytelling</span></span>
           </button>
+          <button type="button" class="scard" data-style="boxed" aria-pressed="false">
+            <span class="swatch" style="background:#121418;color:#00D4FF;border-color:#00D4FF">Aa</span>
+            <span class="scard-text"><span class="scard-name">Podcast Box</span><span class="scard-tag">Dark Boxed</span></span>
+          </button>
         </div>
         <input type="hidden" id="style" value="hormozi">
+
+        <div style="margin-top:10px">
+          <label class="field-lbl" for="color">Color Grade</label>
+          <div class="seg full" id="colorSeg" role="radiogroup" aria-label="Color Grade">
+            <button type="button" class="active" data-color="auto">Preset</button>
+            <button type="button" data-color="none">None</button>
+            <button type="button" data-color="vivid">Vivid</button>
+            <button type="button" data-color="cinematic">Cinema</button>
+            <button type="button" data-color="bw">B&amp;W</button>
+          </div>
+          <input type="hidden" id="color" value="auto">
+        </div>
       </div>
 
       <div class="section">
         <details class="adv" open>
           <summary>
-            <span>Captions &amp; Polish</span>
+            <span>Captions, Motion &amp; Audio</span>
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>
           </summary>
           <div class="adv-body">
@@ -966,6 +1029,36 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
                   <span class="switch-track"></span>
                 </span>
               </label>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span>Punch-in zooms</span>
+                  <small>Alternate tighter zoom at cuts</small>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="punch_in">
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span>Emphasis word zoom</span>
+                  <small>Quick zoom on numbers &amp; keywords</small>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="emph_zoom">
+                  <span class="switch-track"></span>
+                </span>
+              </label>
+              <label class="toggle-row">
+                <span class="toggle-text">
+                  <span>Zoom whoosh SFX</span>
+                  <small>Subtle sound effect on zoom cuts</small>
+                </span>
+                <span class="switch">
+                  <input type="checkbox" id="sfx">
+                  <span class="switch-track"></span>
+                </span>
+              </label>
             </div>
 
             <div id="wordsLineWrap">
@@ -977,6 +1070,32 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
                 <button type="button" data-w="5">5</button>
               </div>
               <input type="hidden" id="words_per_line" value="3">
+            </div>
+
+            <div>
+              <label class="field-lbl" for="keywords">
+                <span>Highlight Keywords</span>
+                <span class="subtle">Orange emphasis</span>
+              </label>
+              <input type="text" id="keywords" placeholder="e.g. startup, revenue, mistake" maxlength="400">
+            </div>
+
+            <div>
+              <label class="field-lbl" for="music">
+                <span>Background Music</span>
+                <button type="button" id="btnOpenMusic" class="ghost" style="min-height:20px;padding:0 6px;font-size:11px">Music Folder</button>
+              </label>
+              <select id="music">
+                <option value="">None</option>
+                <option value="auto">Random from music folder</option>
+              </select>
+              <div id="musicVolWrap" class="hidden" style="margin-top:8px">
+                <label class="field-lbl" for="music_vol">
+                  <span>Music Volume</span>
+                  <span class="num" id="musicVolReadout">12%</span>
+                </label>
+                <input type="range" id="music_vol" min="2" max="40" value="12">
+              </div>
             </div>
 
             <div>
@@ -1041,6 +1160,12 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
           </div>
 
           <div class="pf-center hidden" id="pfCenter">
+            <div class="pf-subject" aria-hidden="true">
+              <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="3.2"/><path d="M4.5 16c1-3 3.2-4.4 5.5-4.4s4.5 1.4 5.5 4.4"/></svg>
+            </div>
+          </div>
+
+          <div class="pf-zoom hidden" id="pfZoom">
             <div class="pf-subject" aria-hidden="true">
               <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="7" r="3.2"/><path d="M4.5 16c1-3 3.2-4.4 5.5-4.4s4.5 1.4 5.5 4.4"/></svg>
             </div>
@@ -1129,7 +1254,7 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
                 <span>YouTube Title <span id="titleLen" class="num" style="margin-left:4px;font-weight:500"></span></span>
                 <button type="button" data-copy-field="title" style="min-height:24px;padding:2px 9px;font-size:11.5px">Copy</button>
               </div>
-              <div class="meta-val-title" id="metaTitle">—</div>
+              <input type="text" class="meta-input" id="metaTitle" maxlength="100" placeholder="Clip title">
             </div>
 
             <div class="meta-row">
@@ -1145,25 +1270,56 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
                 <span>Description</span>
                 <button type="button" data-copy-field="description" style="min-height:24px;padding:2px 9px;font-size:11.5px">Copy</button>
               </div>
-              <div class="meta-val-desc" id="metaDesc">—</div>
+              <textarea class="meta-input" id="metaDesc" rows="4" placeholder="Clip description"></textarea>
             </div>
 
             <div class="meta-row">
               <div class="meta-row-hd">
-                <span>Tags</span>
+                <span>Tags <span class="subtle" style="text-transform:none;font-weight:400">(comma-separated)</span></span>
                 <button type="button" data-copy-field="tags" style="min-height:24px;padding:2px 9px;font-size:11.5px">Copy</button>
               </div>
-              <div class="tag-list" id="metaTags"></div>
+              <input type="text" class="meta-input" id="metaTagsInput" placeholder="tag1, tag2">
+              <div class="tag-list" id="metaTags" style="margin-top:6px"></div>
+            </div>
+
+            <div class="yt-bar" id="ytUploadBar">
+              <div class="yt-sched-row">
+                <label class="switch" title="Include selected clip in upload">
+                  <input type="checkbox" id="chkClipInclude" checked>
+                  <span class="switch-track"></span>
+                </label>
+                <span style="font-weight:500;color:var(--ink)">Include in upload</span>
+                <span style="margin-left:auto">Privacy</span>
+                <select id="clipPrivacy">
+                  <option value="private">Private</option>
+                  <option value="unlisted">Unlisted</option>
+                  <option value="public">Public</option>
+                </select>
+              </div>
+
+              <div class="yt-sched-row" id="ytScheduleRow">
+                <span>Schedule:</span>
+                <label>First in <input type="number" id="ytFirstHrs" class="num" min="0" max="720" step="0.5" value="0" style="width:62px"> hrs</label>
+                <label>Gap <input type="number" id="ytGapHrs" class="num" min="0" max="168" step="0.5" value="0" style="width:62px"> hrs</label>
+                <span class="subtle" style="font-size:11px">(0 = publish immediately)</span>
+              </div>
+
+              <div id="ytUploadStatus" class="hidden" style="font-size:12px">
+                <div class="progress-track"><div class="progress-fill" id="ytUploadProgress"></div></div>
+                <div class="muted" id="ytUploadMsg" style="margin-top:5px"></div>
+              </div>
+              <div id="clipYtLink" class="hidden" style="font-size:12px"></div>
             </div>
 
             <div class="export-bar">
               <button type="button" id="btnCopyAll">Copy All</button>
               <div class="export-actions">
                 <button type="button" id="btnFolder">Open Folder</button>
-                <button type="button" class="primary" id="btnStudio" title="Open YouTube Studio in browser">
+                <button type="button" id="btnStudio" title="Open YouTube Studio in browser">
                   <span>YouTube Studio</span>
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5h5v5M9.5 2.5L3.5 8.5"/></svg>
                 </button>
+                <button type="button" class="primary" id="btnUploadSelected">Upload to YouTube</button>
               </div>
             </div>
           </div>
@@ -1206,11 +1362,88 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
         <button type="button" id="btnChangeTier">Change Tier…</button>
       </div>
 
+      <div class="sheet-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div>
+            <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Download &amp; Transcript Cache</div>
+            <div style="font-size:12.5px;margin-top:2px" id="cacheInfo">0 MB cached</div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Reuses downloads &amp; transcripts when trying different styles.</div>
+          </div>
+          <button type="button" id="btnClearCache">Clear Cache</button>
+        </div>
+        <div style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+          <label class="toggle-row" style="flex:1;min-width:210px">
+            <span class="toggle-text">
+              <span>Enable caching</span>
+              <small>Auto-cleans files older than keep limit</small>
+            </span>
+            <span class="switch">
+              <input type="checkbox" id="chkCacheEnabled" checked>
+              <span class="switch-track"></span>
+            </span>
+          </label>
+          <div style="display:flex;align-items:center;gap:6px;font-size:12px">
+            <span>Keep</span>
+            <input type="number" id="cacheKeepDays" class="num" min="1" max="90" value="7" style="width:58px">
+            <span>days</span>
+            <button type="button" id="btnSaveCache">Save</button>
+          </div>
+        </div>
+      </div>
+
       <div class="sheet-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
         <div>
-          <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Local Models &amp; Cache</div>
+          <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Background Music Library</div>
+          <div style="font-size:12.5px;margin-top:2px" id="musicInfo">0 tracks loaded</div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Drop .mp3, .wav, .m4a, or .ogg tracks in the music folder.</div>
+        </div>
+        <button type="button" id="btnSettingsMusic">Open Folder</button>
+      </div>
+
+      <div class="sheet-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div>
+            <div style="font-size:12px;font-weight:500;color:var(--ink-2)">YouTube Account</div>
+            <div style="font-size:13px;font-weight:600;margin-top:2px" id="ytStatusText">Not configured</div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px" id="ytStatusSub">Add Google OAuth credentials once to upload Shorts directly.</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button type="button" id="btnYtConnect" class="primary hidden">Connect</button>
+            <button type="button" id="btnYtDisconnect" class="hidden">Disconnect</button>
+          </div>
+        </div>
+        <details class="adv" id="ytCredsDetails" style="margin-top:10px">
+          <summary>
+            <span>Google OAuth Client Credentials</span>
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>
+          </summary>
+          <div class="adv-body">
+            <div class="grid-2">
+              <div>
+                <label class="field-lbl" for="ytClientId">Client ID</label>
+                <input type="text" id="ytClientId" placeholder="xxxx.apps.googleusercontent.com">
+              </div>
+              <div>
+                <label class="field-lbl" for="ytClientSecret">Client Secret</label>
+                <input type="password" id="ytClientSecret" placeholder="GOCSPX-...">
+              </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+              <label style="font-size:12px;color:var(--accent);cursor:pointer">
+                <input type="file" id="ytSecretsFile" accept=".json,application/json" class="hidden">
+                <span>Import client_secrets.json…</span>
+              </label>
+              <button type="button" id="btnSaveYtConfig">Save Credentials</button>
+            </div>
+          </div>
+        </details>
+      </div>
+
+      <div class="sheet-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+        <div>
+          <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Local Models &amp; App Data</div>
           <div style="font-size:12.5px;margin-top:2px" id="storageInfo">Calculating local usage…</div>
-          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Deletes speech models, downloader cache, logs, and settings.</div>
+          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px">Deletes speech models, cache, logs, YouTube tokens, and settings.</div>
         </div>
         <button type="button" id="btnAskReset" class="destructive">Delete Models &amp; Reset…</button>
       </div>
@@ -1314,6 +1547,14 @@ const STYLE_META = {
   fire:    { label: 'Retention Red', hookBg: '#FF3B30', hookFg: '#FFFFFF', active: '#32D74B', bar: '#FF3B30', upper: true, cls: '', filter: 'contrast(1.08) saturate(1.18)' },
   minimal: { label: 'Clean Editorial', hookBg: 'rgba(24,26,32,.86)', hookFg: '#FFFFFF', active: '#38BDF8', bar: '#38BDF8', upper: false, cls: 'is-editorial', filter: 'contrast(1.03) saturate(1.06)' },
   cinema:  { label: 'Cinema Warm', hookBg: 'rgba(10,10,13,.88)', hookFg: '#FFFFFF', active: '#FFB800', bar: '#FFB800', upper: false, cls: 'is-cinema', filter: 'contrast(1.1) saturate(0.9) brightness(0.97)' },
+  boxed:   { label: 'Podcast Box', hookBg: '#00D4FF', hookFg: '#061016', active: '#00D4FF', bar: '#00D4FF', upper: false, cls: 'is-pill', filter: 'contrast(1.04) saturate(1.05)' },
+};
+
+const COLOR_FILTERS = {
+  none: 'none',
+  vivid: 'saturate(1.3) contrast(1.08)',
+  cinematic: 'saturate(0.85) contrast(1.12)',
+  bw: 'grayscale(1) contrast(1.1)',
 };
 
 function openSettings(on = true) {
@@ -1408,6 +1649,7 @@ function updatePreview() {
   const layout = $('layout').value;
   const styleKey = $('style').value;
   const st = STYLE_META[styleKey] || STYLE_META.hormozi;
+  const colorKey = $('color').value;
   const bg = $('bg').value;
   const subs = $('subs').checked;
   const bar = $('bar').checked;
@@ -1417,27 +1659,35 @@ function updatePreview() {
   const cam = $('cam').value.toUpperCase();
   const camW = $('cam_w').value || 25;
   const cx = $('cxRange').value;
+  const track = $('track').checked;
 
   show('pfFit', layout === 'fit');
   show('pfStack', layout === 'stack');
   show('pfCenter', layout === 'center');
-  show('pfBg', layout === 'fit');
+  show('pfZoom', layout === 'zoom');
+  show('pfBg', layout === 'fit' || layout === 'zoom');
   $('pfBg').className = 'pf-bg ' + (bg === 'black' ? 'is-black' : 'is-blur');
 
-  $('pfFit').style.filter = st.filter;
-  $('pfStack').style.filter = st.filter;
-  $('pfCenter').style.filter = st.filter;
+  const flt = colorKey === 'auto' ? st.filter : (COLOR_FILTERS[colorKey] || 'none');
+  $('pfFit').style.filter = flt;
+  $('pfStack').style.filter = flt;
+  $('pfCenter').style.filter = flt;
+  $('pfZoom').style.filter = flt;
 
+  $('cxRange').disabled = track;
   $('pfCenter').style.setProperty('--pan', cx + '%');
-  $('cxReadout').textContent = `${cx}% (${cx < 35 ? 'Left' : cx > 65 ? 'Right' : 'Center'})`;
+  $('cxReadout').textContent = track ? 'Auto (Face Tracking)' : `${cx}% (${cx < 35 ? 'Left' : cx > 65 ? 'Right' : 'Center'})`;
   $('pfCamBadge').textContent = `${cam} · ${camW}%`;
+  $('minScoreReadout').textContent = `${Number($('min_score').value).toFixed(1)} / 10`;
+  $('musicVolReadout').textContent = `${$('music_vol').value}%`;
+  show('musicVolWrap', $('music').value !== '');
 
   show('pfProgress', bar);
   $('pfProgress').style.background = st.bar;
 
   const hook = $('pfHook');
   const cap = $('pfCaptions');
-  hook.style.top = layout === 'fit' ? '25%' : layout === 'stack' ? '33.3%' : '15.6%';
+  hook.style.top = layout === 'fit' ? '25%' : layout === 'stack' ? '33.3%' : layout === 'zoom' ? '11.5%' : '15.6%';
   hook.style.background = st.hookBg;
   hook.style.color = st.hookFg;
   hook.textContent = st.upper ? 'NEVER SHIP ON FRIDAY' : 'Never ship on Friday';
@@ -1447,9 +1697,13 @@ function updatePreview() {
 
   show('pfCaptions', subs);
   show('wordsLineWrap', subs);
-  const sampleWords = st.upper ? ['THE', 'THING', 'NOBODY', 'TELLS', 'YOU'] : ['The', 'thing', 'nobody', 'tells', 'you'];
+  const sampleWords = st.upper ? ['NEVER', 'SHIP', '90%', 'ON', 'FRIDAY'] : ['Never', 'ship', '90%', 'on', 'Friday'];
   const shown = sampleWords.slice(0, Math.min(Math.max(wpl, 1), 5));
-  const inner = shown.map((w, i) => i === 0 ? `<span class="hl" style="color:${st.active}">${w}</span>` : w).join(' ');
+  const inner = shown.map((w, i) => {
+    if (i === 0) return `<span class="hl" style="color:${st.active}">${w}</span>`;
+    if (w.includes('90')) return `<span class="emph">${w}</span>`;
+    return w;
+  }).join(' ');
   cap.innerHTML = st.cls === 'is-pill' ? `<span class="cap-pill">${inner}</span>` : inner;
 
   if (cta) {
@@ -1462,10 +1716,14 @@ function updatePreview() {
   $('specStyle').textContent = st.label;
   $('specLayout').textContent =
     layout === 'fit' ? `Full Video · ${bg === 'blur' ? 'Blurred' : 'Black'}`
+    : layout === 'zoom' ? `Zoom Focus · ${bg === 'blur' ? 'Blurred' : 'Black'}`
     : layout === 'stack' ? `Facecam (${cam}) + Main`
-    : `Center Crop (${cx}%)`;
+    : (track ? 'Center · Face Track' : `Center Crop (${cx}%)`);
   $('specSubs').textContent = subs ? `${wpl} words / line` : 'No captions';
-  $('specTrim').textContent = trim ? 'Dead air trimmed' : 'Original pacing';
+  const extras = [trim ? 'Dead air trimmed' : 'Original pacing'];
+  if ($('punch_in').checked) extras.push('Punch zoom');
+  if ($('music').value) extras.push('Music');
+  $('specTrim').textContent = extras.join(' · ');
 }
 
 function setStyle(val) {
@@ -1478,6 +1736,12 @@ function setStyle(val) {
   updatePreview();
 }
 
+function setColor(val) {
+  $('color').value = val;
+  document.querySelectorAll('#colorSeg button').forEach(b => b.classList.toggle('active', b.dataset.color === val));
+  updatePreview();
+}
+
 function setLayout(val) {
   $('layout').value = val;
   document.querySelectorAll('#layoutGrid .lcard').forEach(c => {
@@ -1485,7 +1749,7 @@ function setLayout(val) {
     c.classList.toggle('sel', on);
     c.setAttribute('aria-pressed', String(on));
   });
-  show('bgWrap', val === 'fit');
+  show('bgWrap', val === 'fit' || val === 'zoom');
   show('stackWrap', val === 'stack');
   show('centerWrap', val === 'center');
   updatePreview();
@@ -1598,13 +1862,22 @@ async function startJob() {
     source,
     layout: $('layout').value,
     style: $('style').value,
+    color: $('color').value,
     bg: $('bg').value,
     clips: +$('clips').value,
     min_len: minLen,
     max_len: maxLen,
+    min_score: +$('min_score').value,
     words_per_line: +$('words_per_line').value,
     subs: $('subs').checked,
     bar: $('bar').checked,
+    punch_in: $('punch_in').checked,
+    emph_zoom: $('emph_zoom').checked,
+    track: $('track').checked,
+    sfx: $('sfx').checked,
+    keywords: $('keywords').value.trim(),
+    music: $('music').value,
+    music_vol: +$('music_vol').value / 100,
     cam: $('cam').value,
     cam_w: +$('cam_w').value / 100,
     cam_h: +$('cam_h').value / 100,
@@ -1667,11 +1940,20 @@ function watch(id) {
 }
 
 /* ---------- Clip Review Inspector ---------- */
+function renderClipTags(tagsStr) {
+  const tags = (tagsStr || '').split(',').map(s => s.trim()).filter(Boolean);
+  $('metaTags').innerHTML = tags.length
+    ? tags.map(t => `<span class="tag-chip">${esc(t)}</span>`).join('')
+    : '<span class="subtle" style="font-size:12px">No tags</span>';
+}
+
 function selectClip(idx) {
   const clips = (activeJob && activeJob.clips) || [];
   if (!clips.length) return;
   activeClipIdx = Math.max(0, Math.min(idx, clips.length - 1));
   const c = clips[activeClipIdx];
+  if (c.include === undefined) c.include = true;
+  if (!c.privacy) c.privacy = 'private';
 
   document.querySelectorAll('#clipStrip .clip-tab').forEach((el, i) => {
     const on = i === activeClipIdx;
@@ -1689,15 +1971,35 @@ function selectClip(idx) {
   badge.textContent = c.source === 'ai' ? 'AI Pick' : 'Auto Pick';
   badge.classList.toggle('ai', c.source === 'ai');
 
-  $('metaTitle').textContent = c.title || '—';
-  $('titleLen').textContent = `${(c.title || '').length}/70`;
+  $('metaTitle').value = c.title || '';
+  $('titleLen').textContent = `${(c.title || '').length}/100`;
   $('metaHook').textContent = c.hook || '—';
-  $('metaDesc').textContent = c.description || '—';
+  $('metaDesc').value = c.description || '';
+  $('metaTagsInput').value = c.tags || '';
+  renderClipTags(c.tags || '');
 
-  const tags = (c.tags || '').split(',').map(s => s.trim()).filter(Boolean);
-  $('metaTags').innerHTML = tags.length
-    ? tags.map(t => `<span class="tag-chip">${esc(t)}</span>`).join('')
-    : '<span class="subtle" style="font-size:12px">No tags</span>';
+  $('chkClipInclude').checked = c.include !== false;
+  $('clipPrivacy').value = c.privacy || 'private';
+
+  const linkEl = $('clipYtLink');
+  if (c.youtube_url) {
+    linkEl.innerHTML = `Uploaded: <a href="${esc(c.youtube_url)}" target="_blank" rel="noopener">${esc(c.youtube_url)}</a>`
+      + (c.publish_at ? ` <span class="subtle">(Scheduled: ${esc(c.publish_at)})</span>` : '');
+    show('clipYtLink', true);
+  } else {
+    show('clipYtLink', false);
+  }
+  updateUploadButton();
+}
+
+function updateUploadButton() {
+  const clips = (activeJob && activeJob.clips) || [];
+  const count = clips.filter(c => c.include !== false).length;
+  const connected = !!(SYS && SYS.youtube && SYS.youtube.connected);
+  const btn = $('btnUploadSelected');
+  btn.textContent = connected ? `Upload Selected (${count})` : 'Connect YouTube…';
+  btn.disabled = connected && count === 0;
+  show('ytScheduleRow', connected);
 }
 
 function renderClips(j, switchToStage) {
@@ -1706,10 +2008,12 @@ function renderClips(j, switchToStage) {
   $('tabClips').textContent = `Clips (${clips.length})`;
   if (!clips.length) return;
 
+  clips.forEach(c => { if (c.include === undefined) c.include = true; });
   $('clipStrip').innerHTML = clips.map((c, i) => `
     <button type="button" role="tab" class="clip-tab ${i === activeClipIdx ? 'active' : ''}" data-idx="${i}" aria-selected="${i === activeClipIdx}">
       <span class="num">Clip ${i + 1}</span>
       <span class="subtle num">${Math.round(c.end - c.start)}s</span>
+      ${c.youtube_url ? '<span class="pick-badge ai">YT</span>' : ''}
     </button>`).join('');
 
   selectClip(Math.min(activeClipIdx, clips.length - 1));
@@ -1734,6 +2038,42 @@ async function copyText(text, btn) {
   }
 }
 
+function renderYoutubeStatus(yt) {
+  if (!SYS) SYS = {};
+  SYS.youtube = yt || {};
+  const txt = $('ytStatusText');
+  const sub = $('ytStatusSub');
+  if (yt && yt.connected) {
+    txt.textContent = yt.channel_title ? `Connected: ${yt.channel_title}` : 'Connected to YouTube';
+    sub.textContent = 'Ready to upload and schedule Shorts directly from Clips.';
+    show('btnYtConnect', false);
+    show('btnYtDisconnect', true);
+  } else if (yt && yt.configured) {
+    txt.textContent = yt.auth_running ? 'Waiting for Google sign-in…' : 'Credentials saved · Not connected';
+    sub.textContent = yt.auth_error || 'Click Connect to authorize your YouTube channel in the browser.';
+    show('btnYtConnect', true);
+    $('btnYtConnect').disabled = !!yt.auth_running;
+    show('btnYtDisconnect', false);
+  } else {
+    txt.textContent = 'Not configured';
+    sub.textContent = 'Add Google OAuth credentials once to upload Shorts directly.';
+    show('btnYtConnect', false);
+    show('btnYtDisconnect', false);
+  }
+  updateUploadButton();
+}
+
+function renderMusicList(files) {
+  const sel = $('music');
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">None</option><option value="auto">Random from music folder</option>'
+    + (files || []).map(f => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+  if ([...sel.options].some(o => o.value === cur)) sel.value = cur;
+  const n = (files || []).length;
+  $('musicInfo').textContent = n === 1 ? '1 track loaded' : `${n} tracks loaded`;
+  updatePreview();
+}
+
 /* ---------- Boot ---------- */
 async function boot() {
   SYS = await api('/api/system');
@@ -1749,9 +2089,15 @@ async function boot() {
   $('outdir').value = SYS.output_dir;
   const mb = SYS.storage_mb || 0;
   $('storageInfo').textContent = mb >= 1000 ? `${(mb / 1000).toFixed(2)} GB used locally` : `${mb} MB used locally`;
+  $('cacheInfo').textContent = `${SYS.cache_mb || 0} MB cached`;
+  $('chkCacheEnabled').checked = SYS.cache_enabled !== false;
+  $('cacheKeepDays').value = SYS.cache_keep_days || 7;
   $('resetPath').textContent = SYS.app_dir || '%LOCALAPPDATA%\\ClipApp';
   $('ver').textContent = 'ClipApp ' + SYS.version;
+  renderMusicList(SYS.music_files || []);
+  renderYoutubeStatus(SYS.youtube || {});
   setStyle($('style').value);
+  setColor($('color').value);
   setLayout($('layout').value);
   updateSourceChip();
   view('home');
@@ -1818,12 +2164,13 @@ dropZone.addEventListener('drop', e => {
 
 document.querySelectorAll('#layoutGrid .lcard').forEach(c => c.onclick = () => setLayout(c.dataset.layout));
 document.querySelectorAll('#styleGrid .scard').forEach(c => c.onclick = () => setStyle(c.dataset.style));
+document.querySelectorAll('#colorSeg button').forEach(b => b.onclick = () => setColor(b.dataset.color));
 document.querySelectorAll('#bgSeg button').forEach(b => b.onclick = () => setBg(b.dataset.bg));
 document.querySelectorAll('#cornerGrid .corner-btn').forEach(b => b.onclick = () => setCam(b.dataset.cam));
 document.querySelectorAll('#wordsSeg button').forEach(b => b.onclick = () => setWordsPerLine(b.dataset.w));
 
-['subs', 'bar', 'trim_silence'].forEach(id => $(id).addEventListener('change', updatePreview));
-['cta', 'cam_w', 'cam_h', 'cxRange'].forEach(id => $(id).addEventListener('input', updatePreview));
+['subs', 'bar', 'trim_silence', 'track', 'punch_in', 'emph_zoom', 'sfx', 'music'].forEach(id => $(id).addEventListener('change', updatePreview));
+['cta', 'cam_w', 'cam_h', 'cxRange', 'min_score', 'music_vol'].forEach(id => $(id).addEventListener('input', updatePreview));
 
 document.querySelectorAll('#stageTabs button').forEach(b => b.onclick = () => setStage(b.dataset.stage));
 
@@ -1850,6 +2197,31 @@ $('clipStrip').addEventListener('click', e => {
   if (b) selectClip(+b.dataset.idx);
 });
 
+$('metaTitle').addEventListener('input', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (!c) return;
+  c.title = $('metaTitle').value;
+  $('titleLen').textContent = `${c.title.length}/100`;
+});
+$('metaDesc').addEventListener('input', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (c) c.description = $('metaDesc').value;
+});
+$('metaTagsInput').addEventListener('input', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (!c) return;
+  c.tags = $('metaTagsInput').value;
+  renderClipTags(c.tags);
+});
+$('chkClipInclude').addEventListener('change', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (c) { c.include = $('chkClipInclude').checked; updateUploadButton(); }
+});
+$('clipPrivacy').addEventListener('change', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (c) c.privacy = $('clipPrivacy').value;
+});
+
 document.querySelector('.meta-panel').addEventListener('click', e => {
   const b = e.target.closest('button[data-copy-field]');
   if (!b || !activeJob || !activeJob.clips) return;
@@ -1866,9 +2238,71 @@ $('btnCopyAll').onclick = () => {
 
 $('btnStudio').onclick = () => api('/api/open-studio', {}).catch(e => notify(e.message, 'err'));
 
+$('btnUploadSelected').onclick = async () => {
+  if (!SYS || !SYS.youtube || !SYS.youtube.connected) {
+    openSettings(true);
+    $('ytCredsDetails').open = !SYS.youtube?.configured;
+    return;
+  }
+  if (!activeJob || !activeJob.clips) return;
+  const items = [];
+  activeJob.clips.forEach((c, idx) => {
+    if (c.include !== false) {
+      items.push({
+        index: idx,
+        title: c.title,
+        description: c.description,
+        tags: c.tags,
+        privacy: c.privacy || 'private',
+      });
+    }
+  });
+  if (!items.length) return notify('Select at least one clip to upload.', 'err');
+
+  $('btnUploadSelected').disabled = true;
+  show('ytUploadStatus', true);
+  $('ytUploadProgress').style.width = '5%';
+  $('ytUploadMsg').textContent = 'Starting YouTube upload…';
+  try {
+    const task = await api(`/api/jobs/${activeJob.id}/upload`, {
+      items,
+      first_publish_in_hours: +$('ytFirstHrs').value || 0,
+      schedule_gap_hours: +$('ytGapHrs').value || 0,
+    });
+    const upPoll = setInterval(async () => {
+      try {
+        const u = await api(`/api/youtube/upload/${task.id}`);
+        $('ytUploadProgress').style.width = Math.round((u.progress || 0) * 100) + '%';
+        $('ytUploadMsg').textContent = u.message || '';
+        if (u.status === 'done') {
+          clearInterval(upPoll);
+          const refreshed = await api('/api/jobs/' + activeJob.id);
+          activeJob = refreshed;
+          renderClips(refreshed, false);
+          updateUploadButton();
+          notify('Uploaded to YouTube!', 'ok');
+        } else if (u.status === 'error') {
+          clearInterval(upPoll);
+          $('ytUploadMsg').textContent = u.error || 'Upload failed';
+          updateUploadButton();
+          notify(u.error || 'Upload failed', 'err');
+        }
+      } catch (e) {}
+    }, 800);
+  } catch (e) {
+    show('ytUploadStatus', false);
+    updateUploadButton();
+    notify(e.message, 'err');
+  }
+};
+
 /* Settings Sheet */
-$('btnSettings').onclick = () => openSettings(true);
-$('hdrTierBtn').onclick = () => openSettings(true);
+$('btnSettings').onclick = () => {
+  openSettings(true);
+  api('/api/music').then(r => renderMusicList(r.files)).catch(() => {});
+  api('/api/youtube/status').then(renderYoutubeStatus).catch(() => {});
+};
+$('hdrTierBtn').onclick = () => $('btnSettings').click();
 $('btnCloseSettings').onclick = () => openSettings(false);
 $('btnBack').onclick = () => openSettings(false);
 $('settingsModal').addEventListener('click', e => { if (e.target === $('settingsModal')) openSettings(false); });
@@ -1877,6 +2311,78 @@ $('btnSaveDir').onclick = async () => {
   try {
     await api('/api/settings', { output_dir: $('outdir').value });
     notify('Output folder saved.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+};
+
+$('btnSaveCache').onclick = async () => {
+  try {
+    await api('/api/settings', {
+      cache_enabled: $('chkCacheEnabled').checked,
+      cache_keep_days: +$('cacheKeepDays').value || 7,
+    });
+    notify('Cache settings saved.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+};
+$('chkCacheEnabled').addEventListener('change', () => $('btnSaveCache').click());
+
+$('btnClearCache').onclick = async () => {
+  try {
+    await api('/api/cache/clear', {});
+    $('cacheInfo').textContent = '0 MB cached';
+    notify('Download and transcript cache cleared.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+};
+
+const openMusicFolder = () => api('/api/open-music', {}).catch(e => notify(e.message, 'err'));
+$('btnOpenMusic').onclick = openMusicFolder;
+$('btnSettingsMusic').onclick = openMusicFolder;
+
+$('ytSecretsFile').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0];
+  if (!f) return;
+  try {
+    const raw = await f.text();
+    const st = await api('/api/youtube/config', { raw_json: raw });
+    renderYoutubeStatus(st);
+    notify('YouTube OAuth credentials imported.', 'ok');
+  } catch (err) { notify(err.message, 'err'); }
+  e.target.value = '';
+});
+
+$('btnSaveYtConfig').onclick = async () => {
+  try {
+    const st = await api('/api/youtube/config', {
+      client_id: $('ytClientId').value.trim(),
+      client_secret: $('ytClientSecret').value.trim(),
+    });
+    renderYoutubeStatus(st);
+    notify('YouTube credentials saved.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+};
+
+$('btnYtConnect').onclick = async () => {
+  try {
+    const st = await api('/api/youtube/connect', {});
+    renderYoutubeStatus(st);
+    const poll = setInterval(async () => {
+      try {
+        const cur = await api('/api/youtube/status');
+        renderYoutubeStatus(cur);
+        if (!cur.auth_running) {
+          clearInterval(poll);
+          if (cur.connected) notify('YouTube account connected!', 'ok');
+          else if (cur.auth_error) notify(cur.auth_error, 'err');
+        }
+      } catch (e) {}
+    }, 1000);
+  } catch (e) { notify(e.message, 'err'); }
+};
+
+$('btnYtDisconnect').onclick = async () => {
+  try {
+    const st = await api('/api/youtube/disconnect', {});
+    renderYoutubeStatus(st);
+    notify('YouTube account disconnected.', 'ok');
   } catch (e) { notify(e.message, 'err'); }
 };
 

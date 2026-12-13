@@ -1,5 +1,6 @@
 """The whole job: download -> transcribe -> find moments -> render clips."""
 import gc
+import hashlib
 import json
 import os
 import re
@@ -244,6 +245,39 @@ def loudness(job, src: Path):
     return picker.normalise_energy(rms)
 
 
+def scene_changes(job, src: Path) -> list[float]:
+    """Detect visual scene cut timestamps (seconds) using ffmpeg."""
+    pts = []
+    cmd = [tools.find_ffmpeg(), "-hide_banner", "-an", "-i", str(src), "-vf",
+           "fps=2,scale=160:-1,select='gt(scene,0.35)',showinfo", "-f", "null", "-"]
+
+    def on_line(line):
+        for m in re.findall(r"pts_time:([\d.]+)", line):
+            try:
+                pts.append(round(float(m), 1))
+            except ValueError:
+                pass
+
+    try:
+        tools.run_stream(cmd, on_line, job)
+    except Cancelled:
+        raise
+    except Exception:
+        return []
+    return sorted(set(pts))
+
+
+def _url_cache_paths(url: str) -> tuple[Path, Path]:
+    h = hashlib.sha1(url.strip().encode("utf-8")).hexdigest()[:12]
+    return config.CACHE_DIR / f"dl_{h}.mp4", config.CACHE_DIR / f"dl_{h}.info.json"
+
+
+def _transcript_cache_path(source_key: str, whisper_model: str, glossary: str) -> Path:
+    raw = json.dumps([source_key, whisper_model, glossary.strip(), "v1"])
+    h = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
+    return config.CACHE_DIR / f"tr_{h}.transcript.json"
+
+
 # ---------- the job ----------
 
 def run_job(job):
@@ -253,46 +287,123 @@ def run_job(job):
         raise RuntimeError("Setup is not finished yet.")
     hw = hardware.detect()
     o = job.opts
+    cache_on = bool(settings.get("cache_enabled", True))
     work = config.WORK_DIR / job.id
     work.mkdir(parents=True, exist_ok=True)
     try:
         src_in = job.source.strip().strip('"')
-        if os.path.exists(src_in):
+        is_local = os.path.exists(src_in)
+        if is_local:
             src = Path(src_in)
             job.title = src.stem
             job.set("download", 0.15, "Using your video file")
+            st = src.stat()
+            source_key = f"file:{src.resolve()}:{st.st_mtime_ns}:{st.st_size}"
         else:
             if not re.match(r"^https?://", src_in):
                 raise RuntimeError("That does not look like a link or a video file.")
-            job.set("download", 0.02, "Downloading video...")
-            src = download(job, src_in, work, tier)
+            source_key = f"url:{src_in}"
+            if cache_on:
+                config.cleanup_cache(settings.get("cache_keep_days", 7))
+                cached_mp4, cached_info = _url_cache_paths(src_in)
+                if cached_mp4.exists() and cached_mp4.stat().st_size > 0:
+                    try:
+                        os.utime(cached_mp4, None)
+                    except OSError:
+                        pass
+                    if cached_info.exists():
+                        try:
+                            meta = json.loads(cached_info.read_text(encoding="utf-8"))
+                            job.title = meta.get("title", "")
+                            job.uploader = meta.get("uploader", "")
+                        except Exception:
+                            pass
+                    src = cached_mp4
+                    job.set("download", 0.15, "Using cached video download")
+                    job.log("Reused cached download")
+                else:
+                    job.set("download", 0.02, "Downloading video...")
+                    dl_path = download(job, src_in, work, tier)
+                    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    tmp_cache = cached_mp4.with_suffix(".tmp.mp4")
+                    shutil.move(str(dl_path), str(tmp_cache))
+                    tmp_cache.replace(cached_mp4)
+                    cached_info.write_text(
+                        json.dumps({"title": job.title, "uploader": job.uploader, "url": src_in}),
+                        encoding="utf-8",
+                    )
+                    src = cached_mp4
+            else:
+                job.set("download", 0.02, "Downloading video...")
+                src = download(job, src_in, work, tier)
         job.check()
 
-        segs, words, duration = transcribe(job, src, tier, hw, str(o.get("glossary", "")))
+        glossary = str(o.get("glossary", ""))
+        tr_path = _transcript_cache_path(source_key, tier.whisper, glossary)
+        loaded_cache = False
+        segs, words, duration, energy, scenes = [], [], 0.0, [], []
+        if cache_on and tr_path.exists():
+            try:
+                saved = json.loads(tr_path.read_text(encoding="utf-8"))
+                segs = saved["segments"]
+                words = saved["words"]
+                duration = float(saved["duration"])
+                energy = saved.get("energy", [])
+                scenes = saved.get("scenes", [])
+                loaded_cache = bool(segs)
+                if loaded_cache:
+                    job.set("analyze", 0.58, "Using cached transcript & analysis")
+                    job.log("Reused cached transcript")
+            except Exception:
+                loaded_cache = False
+
+        if not loaded_cache:
+            segs, words, duration = transcribe(job, src, tier, hw, glossary)
+            if not segs:
+                raise RuntimeError("No speech was found in this video.")
+            job.check()
+
+            job.set("analyze", 0.56, "Measuring loudness & scene cuts...")
+            energy = getattr(job, "_energy", None)
+            if not energy:
+                try:
+                    energy = loudness(job, src)
+                except Cancelled:
+                    raise
+                except Exception:
+                    energy = []
+            job.check()
+            scenes = scene_changes(job, src)
+            job.check()
+            if cache_on:
+                try:
+                    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                    tr_path.write_text(
+                        json.dumps({
+                            "segments": segs,
+                            "words": words,
+                            "duration": duration,
+                            "energy": energy,
+                            "scenes": scenes,
+                        }),
+                        encoding="utf-8",
+                    )
+                except Exception:
+                    pass
         if not segs:
             raise RuntimeError("No speech was found in this video.")
-        job.check()
-
-        job.set("analyze", 0.56, "Measuring loudness...")
-        energy = getattr(job, "_energy", None)
-        if not energy:
-            try:
-                energy = loudness(job, src)
-            except Cancelled:
-                raise
-            except Exception:
-                energy = []
-        job.check()
 
         focus = str(o.get("focus", "")).strip()
         source_url = src_in if re.match(r"^https?://", src_in) else ""
         try:
             job.set("pick", 0.60, "Finding the best moments...")
             n = int(o.get("clips", 3))
+            min_score = float(o.get("min_score", picker.MIN_SCORE))
             picks = picker.pick_clips(
                 segs, energy, tier, n, int(o.get("min_len", 20)), int(o.get("max_len", 60)),
                 focus=focus, video_title=job.title, uploader=job.uploader,
-                progress=lambda f, m: job.set("pick", 0.60 + 0.08 * f, m), cancelled=lambda: job.cancelled)
+                progress=lambda f, m: job.set("pick", 0.60 + 0.08 * f, m),
+                cancelled=lambda: job.cancelled, scenes=scenes, min_score=min_score)
             job.check()
             if not picks:
                 raise RuntimeError("Could not find any good moments. Try a longer video or a shorter minimum clip length.")

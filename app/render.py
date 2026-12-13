@@ -1,8 +1,10 @@
 """Turn a time range of the source video into a finished vertical clip (ffmpeg + ASS subtitles)."""
 import os
+import random
+import re
 from pathlib import Path
 
-from . import tools
+from . import config, tools
 
 LEAD_IN = 0.25   # seconds added before the chosen start (avoids cutting the first word)
 TAIL = 0.45      # seconds added after the chosen end (avoids cutting the last word)
@@ -114,7 +116,44 @@ STYLES = {
         "vf": "eq=contrast=1.10:saturation=0.90:brightness=-0.02",
         "word_pop": False,
     },
+    "boxed": {
+        "label": "Podcast Box",
+        "tag": "Clean Card",
+        "font_size": 72,
+        "sub_primary": "&H00FFFFFF",
+        "sub_active": "&H0000D4FF",
+        "sub_outline_c": "&H90000000",
+        "sub_back": "&H90000000",
+        "sub_border": 3,
+        "sub_outline": 14,
+        "sub_shadow": 0,
+        "uppercase": False,
+        "hook_primary": "&H00000000",
+        "hook_outline_c": "&H0000D4FF",
+        "hook_border": 3,
+        "hook_outline": 18,
+        "bar_color": "0x00D4FF",
+        "vf": "eq=contrast=1.04:saturation=1.05",
+        "word_pop": False,
+    },
 }
+
+COLORS = {
+    "none": "",
+    "vivid": "eq=saturation=1.3:contrast=1.08",
+    "cinematic": "eq=saturation=0.85:contrast=1.12,vignette",
+    "bw": "hue=s=0,eq=contrast=1.1",
+}
+
+EMPH = {
+    "never", "always", "secret", "mistake", "million", "billion", "free", "worst",
+    "best", "stop", "truth", "money", "wrong", "crazy", "insane", "biggest", "nobody",
+}
+
+
+def is_emph(word: str, extra=()) -> bool:
+    t = re.sub(r"[^\w']", "", word.lower())
+    return bool(t) and (any(c.isdigit() for c in t) or t in EMPH or t in extra)
 
 
 def clean(w, uppercase=True):
@@ -139,7 +178,7 @@ def make_groups(words, n):
     return groups
 
 
-def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi"):
+def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi", emph=()):
     st = STYLES.get(style, STYLES["hormozi"])
     head = f"""[Script Info]
 ScriptType: v4.00+
@@ -176,7 +215,12 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
                 txt = clean(x["word"], uppercase=st["uppercase"])
                 if not txt:
                     continue
-                parts.append(f"{{\\c{st['sub_active']}&}}" + txt + f"{{\\c{st['sub_primary']}&}}" if j == i else txt)
+                if j == i:
+                    parts.append(f"{{\\c{st['sub_active']}&}}" + txt + f"{{\\c{st['sub_primary']}&}}")
+                elif is_emph(x["word"], emph):
+                    parts.append(f"{{\\c&H00A5FF&\\fscx112\\fscy112}}" + txt + f"{{\\c{st['sub_primary']}&\\fscx100\\fscy100}}")
+                else:
+                    parts.append(txt)
             if not parts:
                 continue
             if st["word_pop"]:
@@ -249,7 +293,95 @@ def has_audio(src: str) -> bool:
     return "Audio:" in (p.stderr or "")
 
 
-def build_layout(o: dict, src="[vc]"):
+def punch_times(ivs, total, extra=(), alt=True):
+    """Zoom windows in output time: alternate at cuts (and every 7s), plus short zooms at `extra` times."""
+    wins = []
+    if alt:
+        marks, t = [0.0], 0.0
+        for a, b in ivs:
+            t += b - a
+            while t - marks[-1] > 7:
+                marks.append(marks[-1] + 5)
+            if t - marks[-1] >= 2:
+                marks.append(t)
+        marks.append(total)
+        wins = [(marks[i], marks[i + 1]) for i in range(1, len(marks) - 1, 2)]
+    wins += [(x, min(x + 0.9, total)) for x in extra]
+    wins.sort()
+    return "+".join(f"between(t,{a:.2f},{b:.2f})" for a, b in wins), [a for a, _ in wins]
+
+
+def list_music(music_dir: Path | None = None) -> list[str]:
+    d = Path(music_dir) if music_dir else config.MUSIC_DIR
+    if not d.is_dir():
+        return []
+    return sorted(f.name for f in d.iterdir()
+                  if f.is_file() and f.suffix.lower() in (".mp3", ".wav", ".m4a", ".ogg"))
+
+
+def pick_music(name: str, music_dir: Path | None = None) -> str:
+    d = Path(music_dir) if music_dir else config.MUSIC_DIR
+    files = list_music(d)
+    if not name or not files:
+        return ""
+    if name == "auto":
+        return str(d / random.choice(files))
+    n = os.path.basename(name)
+    return str(d / n) if n in files else ""
+
+
+def _cascade_path() -> str | None:
+    import cv2
+    cand = Path(getattr(cv2, "data", None).haarcascades or "") / "haarcascade_frontalface_default.xml"
+    if cand.exists():
+        return str(cand)
+    alt = tools.bundle_dir() / "cv2" / "data" / "haarcascade_frontalface_default.xml"
+    return str(alt) if alt.exists() else None
+
+
+def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
+    """ffmpeg crop-x expression that follows the main face (times remapped to the trimmed clip)."""
+    try:
+        import cv2
+        cp = _cascade_path()
+        if not cp:
+            return None
+        casc = cv2.CascadeClassifier(cp)
+        cap = cv2.VideoCapture(str(path))
+        if not cap.isOpened():
+            return None
+        pts, t, step = [], 0.0, max(1.0, dur / 50)
+        try:
+            while t < dur:
+                cap.set(cv2.CAP_PROP_POS_MSEC, (s0 + t) * 1000)
+                ok, fr = cap.read()
+                if ok and fr is not None:
+                    h, w = fr.shape[:2]
+                    if w > 0 and h > 0:
+                        th = max(1, int(h * 480 / w))
+                        g = cv2.cvtColor(cv2.resize(fr, (480, th)), cv2.COLOR_BGR2GRAY)
+                        faces = casc.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
+                        if len(faces):
+                            x, _, fw, _ = max(faces, key=lambda r: r[2] * r[3])
+                            pts.append((t, (x + fw / 2) / 480))
+                t += step
+        finally:
+            cap.release()
+    except Exception:
+        return None
+    if len(pts) < 3:
+        return None
+    cs = [c for _, c in pts]
+    k = [(remap(pts[i][0], ivs), sum(cs[max(i - 2, 0):i + 3]) / len(cs[max(i - 2, 0):i + 3]))
+         for i in range(len(pts))]
+    expr = f"{k[-1][1]:.3f}"
+    for (t0, c0), (t1, c1) in reversed(list(zip(k, k[1:]))):
+        if t1 > t0:
+            expr = f"if(lt(t,{t1:.2f}),{c0:.3f}+({c1 - c0:.3f})*(t-{t0:.2f})/{t1 - t0:.2f},{expr})"
+    return f"min(max(({expr})*iw-ow/2,0),iw-ow)"
+
+
+def build_layout(o: dict, src="[vc]", trackx=None):
     """Vertical 1080x1920 layout. Returns (graph ending in [s], y position of the hook title)."""
     layout = o.get("layout", "fit")
     if layout == "stack":
@@ -264,6 +396,19 @@ def build_layout(o: dict, src="[vc]"):
             "[b]crop=ih*1080/1280:ih,scale=1080:1280[game];"
             "[cam][game]vstack[s];"
         ), 640
+    if layout == "zoom":
+        if o.get("bg", "blur") == "black":
+            return (
+                f"{src}scale=-2:1350,crop='min(iw,1080)':1350,"
+                "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black[s];"
+            ), 220
+        return (
+            f"{src}split=2[bg][fg];"
+            "[bg]scale=270:480:force_original_aspect_ratio=increase,crop=270:480,"
+            "boxblur=6:2,scale=1080:1920,eq=brightness=-0.15[bgb];"
+            "[fg]scale=-2:1350,crop='min(iw,1080)':1350[fgs];"
+            "[bgb][fgs]overlay=(W-w)/2:(H-h)/2[s];"
+        ), 220
     if layout == "fit":
         if o.get("bg", "blur") == "blur":
             return (
@@ -276,7 +421,8 @@ def build_layout(o: dict, src="[vc]"):
         return (f"{src}scale=1080:1920:force_original_aspect_ratio=decrease,"
                 "pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black[s];"), 480
     cx = float(o.get("cx", 0.5))
-    return f"{src}crop=ih*9/16:ih:(iw-ih*9/16)*{cx}:0,scale=1080:1920[s];", 300
+    x = f"'{trackx}'" if trackx else f"(iw-ih*9/16)*{cx}"
+    return f"{src}crop=ih*9/16:ih:{x}:0,scale=1080:1920[s];", 300
 
 
 def render_clip(src: str, out: str, start: float, end: float, words: list, hook: str,
@@ -310,30 +456,71 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
 
     style_key = opts.get("style", "hormozi")
     st = STYLES.get(style_key, STYLES["hormozi"])
-    layout, hook_y = build_layout(opts)
+    emph = {k.strip().lower() for k in str(opts.get("keywords", "")).split(",") if k.strip()}
+    trackx = face_expr(src, s0, dur, ivs) if (opts.get("track") and opts.get("layout", "fit") == "center") else None
+    layout, hook_y = build_layout(opts, trackx=trackx)
     sub_y = int(opts.get("sub_y") or (1400 if opts.get("layout", "fit") == "fit" else 1500))
+
+    switches = []
+    punch_in = bool(opts.get("punch_in", False))
+    emph_zoom = bool(opts.get("emph_zoom", False))
+    if punch_in or emph_zoom:
+        ex, last = [], -9.0
+        for w in (rel if emph_zoom else ()):
+            if is_emph(w["word"], emph) and w["start"] - last > 4.0:
+                ex.append(w["start"])
+                last = w["start"]
+        times, switches = punch_times(ivs, dur_out, ex, punch_in)
+        if times:
+            layout += ("[s]split[p0][p1];[p1]scale=1166:2074,crop=1080:1920[pz];"
+                       f"[p0][pz]overlay=enable='{times}'[sp];")
+
     ass = Path(work) / (Path(out).stem + ".ass")
     ass.write_text(make_ass(rel if opts.get("subs", True) else [], sub_y, hook, hook_y,
-                            opts.get("words_per_line", 3), opts.get("cta", ""), dur_out, style=style_key), encoding="utf-8")
+                            opts.get("words_per_line", 3), opts.get("cta", ""), dur_out,
+                            style=style_key, emph=emph), encoding="utf-8")
 
     fade_out = max(dur_out - 0.3, 0)
     sub = f"subtitles='{ff_path(ass)}':fontsdir='{ff_path(tools.fonts_dir())}'"
-    vf = f",{st['vf']}" if st.get("vf") else ""
+    color_opt = opts.get("color", "auto")
+    vf_raw = st.get("vf", "") if color_opt in ("auto", "", None) else COLORS.get(color_opt, "")
+    vf = f",{vf_raw}" if vf_raw else ""
     post = f"setsar=1{vf},{sub},fade=t=in:d=0.3,fade=t=out:st={fade_out:.2f}:d=0.3"
+    v_in = "[sp]" if "[sp]" in layout else "[s]"
     if opts.get("bar", True):
-        tail = (f"[s]{post}[v0];color=c={st['bar_color']}:s=1080x12[bar];"
+        tail = (f"{v_in}{post}[v0];color=c={st['bar_color']}:s=1080x12[bar];"
                 f"[v0][bar]overlay=x='-w+w*t/{dur_out:.2f}':y=0:shortest=1[v]")
     else:
-        tail = f"[s]{post}[v]"
+        tail = f"{v_in}{post}[v]"
     fc = pre_graph(ivs, audio) + layout + tail
     maps = ["-map", "[v]"]
-    if audio:   # fast voice clean-up and dynamic loudness levelling
-        fc += (f";[ac]highpass=f=70,acompressor=threshold=0.125:ratio=3:attack=5:release=80,"
-               f"dynaudnorm=f=150:g=15:p=0.9:m=10,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]")
+    music_in = []
+    if audio:   # voice clean-up, optional music & whoosh SFX, and dynamic loudness levelling
+        fmt = "aformat=sample_rates=48000:channel_layouts=stereo"
+        fc += f";[ac]highpass=f=70,acompressor=threshold=0.125:ratio=3:attack=5:release=80,{fmt}[va]"
+        ins = "[va]"
+        mp = pick_music(str(opts.get("music", "")).strip())
+        if mp:
+            mvol = max(0.0, min(float(opts.get("music_vol", 0.12)), 1.0))
+            music_in = ["-stream_loop", "-1", "-i", mp]
+            fc += (f";[1:a]{fmt},atrim=duration={dur_out:.2f},volume={mvol},"
+                   f"afade=t=in:d=1,afade=t=out:st={max(dur_out - 1.5, 0):.2f}:d=1.2[mu]")
+            ins += "[mu]"
+        if opts.get("sfx") and switches:
+            svol = max(0.0, min(float(opts.get("sfx_vol", 0.5)), 1.5))
+            for k, t_sw in enumerate(switches[:12]):
+                ms = max(0, int(t_sw * 1000))
+                fc += (f";anoisesrc=d=0.4:c=pink:r=48000:a=0.6,bandpass=f=2000:w=1800,"
+                       f"afade=t=in:d=0.2,afade=t=out:st=0.2:d=0.2,volume={svol},"
+                       f"adelay={ms}:all=1,{fmt}[fx{k}]")
+                ins += f"[fx{k}]"
+        n_ins = ins.count("[")
+        fc += f";{ins}amix=inputs={n_ins}:duration=first:normalize=0[mix]" if n_ins > 1 else ";[va]anull[mix]"
+        fc += f";[mix]dynaudnorm=f=150:g=15:p=0.9:m=10,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]"
         maps += ["-map", "[aout]"]
 
     cmd = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
-           "-ss", f"{s0:.2f}", "-t", f"{dur:.2f}", "-i", src, "-filter_complex", fc] + maps + [
+           "-ss", f"{s0:.2f}", "-t", f"{dur:.2f}", "-i", src] + music_in + ["-filter_complex", fc] + maps + [
            "-t", f"{dur_out:.2f}", "-r", "30", "-pix_fmt", "yuv420p",
            "-c:v", "libx264", "-preset", tier.preset, "-crf", str(tier.crf)]
     if audio:

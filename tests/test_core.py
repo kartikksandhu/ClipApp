@@ -193,8 +193,65 @@ def test_render_editing_styles(sample_video, tmp_path):
     words = [{"word": w, "start": 10 + i * .4, "end": 10.3 + i * .4} for i, w in enumerate("hello there this is a test".split())]
     minimal_ass = render.make_ass(words, 1400, "Mixed Case Hook", 480, 3, style="minimal")
     assert "Mixed Case Hook" in minimal_ass and "hello" in minimal_ass
-    for st_key in ("neon", "fire", "minimal", "cinema"):
+    for st_key in ("neon", "fire", "minimal", "cinema", "boxed"):
         out = tmp_path / f"style_{st_key}.mp4"
         render.render_clip(str(sample_video), str(out), 10, 16, words, "Hook title",
                            {"layout": "fit", "style": st_key, "bar": True, "subs": True}, hardware.TIERS["lite"], tmp_path)
         assert probe(out) == "1080,1920", st_key
+
+
+def test_line_number_picker_schema_and_scene_bonus(monkeypatch):
+    segs = make_segs(20)
+    tier = hardware.TIERS["standard"]
+    monkeypatch.setattr(ollama_mgr, "ensure_running", lambda *a, **k: None)
+    seen = {}
+
+    def fake_chat(model, system, user, num_ctx, temperature=0.3, format_schema=None):
+        seen["schema"] = format_schema
+        seen["user"] = user
+        return {
+            "clips": [
+                {"first_line": 0, "last_line": 3, "hook": 9, "payoff": 8, "standalone": 8, "emotion": 7},
+                {"first_line": 6, "last_line": 9, "hook": 4, "payoff": 5, "standalone": 5, "emotion": 4},  # below min_score
+            ]
+        }
+
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_chat)
+    picks = picker.pick_clips(segs, [], tier, 2, 20, 60, scenes=[0.2], min_score=6.5)
+    assert seen["schema"] == picker.CLIP_SCHEMA
+    assert "#0 [" in seen["user"]
+    ai_picks = [p for p in picks if p["source"] == "ai"]
+    assert len(ai_picks) == 1
+    assert ai_picks[0]["i"] == 0 and ai_picks[0]["score"] > 8.0
+
+
+def test_render_zoom_effects_music_sfx_and_face_track(sample_video, tmp_path):
+    from app import config, tools
+    words = [{"word": w, "start": 10 + i * .4, "end": 10.3 + i * .4}
+             for i, w in enumerate("Never ship 90 percent on Friday test".split())]
+    ass = render.make_ass(words, 1400, "Hook", 220, 3, emph={"friday"})
+    assert "\\c&H00A5FF&" in ass
+
+    config.MUSIC_DIR.mkdir(parents=True, exist_ok=True)
+    music_wav = config.MUSIC_DIR / "bg.wav"
+    subprocess.run([tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                    "-i", "sine=f=220:d=12", str(music_wav)], check=True)
+    assert render.list_music() == ["bg.wav"]
+
+    out_zoom = tmp_path / "zoom_fx.mp4"
+    render.render_clip(
+        str(sample_video), str(out_zoom), 10, 18, words, "Zoom Hook",
+        {"layout": "zoom", "bg": "blur", "style": "boxed", "color": "bw",
+         "punch_in": True, "emph_zoom": True, "sfx": True, "keywords": "friday",
+         "music": "bg.wav", "music_vol": 0.15, "bar": True, "subs": True},
+        hardware.TIERS["lite"], tmp_path,
+    )
+    assert probe(out_zoom) == "1080,1920"
+
+    out_track = tmp_path / "center_track.mp4"
+    render.render_clip(
+        str(sample_video), str(out_track), 10, 16, words, "Track Hook",
+        {"layout": "center", "track": True, "cx": 0.5, "subs": True},
+        hardware.TIERS["lite"], tmp_path,
+    )
+    assert probe(out_track) == "1080,1920"

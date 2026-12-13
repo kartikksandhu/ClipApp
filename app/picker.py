@@ -1,7 +1,32 @@
 """Choose the best moments: local AI model when available, smart speech+loudness scoring otherwise."""
+import inspect
 import re
 
 from . import ollama_mgr
+
+MIN_SCORE = 6.5
+
+CLIP_SCHEMA = {
+    "type": "object",
+    "required": ["clips"],
+    "properties": {
+        "clips": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "required": ["first_line", "last_line", "hook", "payoff", "standalone", "emotion"],
+                "properties": {
+                    "first_line": {"type": "integer"},
+                    "last_line": {"type": "integer"},
+                    "hook": {"type": "integer"},
+                    "payoff": {"type": "integer"},
+                    "standalone": {"type": "integer"},
+                    "emotion": {"type": "integer"},
+                },
+            },
+        }
+    },
+}
 
 HOOK_WORDS = {
     "secret", "never", "always", "biggest", "worst", "best", "crazy", "insane", "mistake", "mistakes",
@@ -64,15 +89,24 @@ def normalise_energy(rms):
 def snap(c, segs, min_len, max_len):
     if not segs:
         return None
-    try:
-        s, e = float(c["start"]), float(c["end"])
-    except (KeyError, TypeError, ValueError):
-        return None
-    if e <= s:
-        return None
-    i = min(range(len(segs)), key=lambda k: abs(segs[k]["start"] - s))
-    j = min(range(len(segs)), key=lambda k: abs(segs[k]["end"] - e))
-    j = max(i, j)
+    if "first_line" in c and "last_line" in c:
+        try:
+            i = int(c["first_line"])
+            j = int(c["last_line"])
+        except (TypeError, ValueError):
+            return None
+        if i < 0 or j < i or j >= len(segs):
+            return None
+    else:
+        try:
+            s, e = float(c["start"]), float(c["end"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        if e <= s:
+            return None
+        i = min(range(len(segs)), key=lambda k: abs(segs[k]["start"] - s))
+        j = min(range(len(segs)), key=lambda k: abs(segs[k]["end"] - e))
+        j = max(i, j)
     start = segs[i]["start"]
     while segs[j]["end"] - start < min_len and j + 1 < len(segs):       # grow until long enough
         j += 1
@@ -155,39 +189,74 @@ def make_windows(segs, window, overlap):
     return out
 
 
-def prompt_a(win, per, min_len, max_len, focus="", video_title="", uploader=""):
-    lines = "\n".join(f"[{s['start']:.1f}-{s['end']:.1f}] {s['text'].strip()}" for s in win)
+def prompt_a(win, per, min_len, max_len, focus="", video_title="", uploader="", base_idx=0):
+    lines = "\n".join(
+        f"#{s.get('_idx', base_idx + k)} [{s['start']:.1f}-{s['end']:.1f}] {s['text'].strip()}"
+        for k, s in enumerate(win)
+    )
     ctx = (f'\nVideo title: "{video_title}"' + (f" by {uploader}" if uploader else "") + ".") if video_title else ""
     prefer = f"PREFER moments about: {focus}.\n" if focus else ""
     return f'''You are choosing clips for YouTube Shorts from a transcript.{ctx}
 
-Each transcript line looks like: [start-end] text   (times in seconds)
+Each line is: #number [start-end] text   (times in seconds)
 
-WHAT MAKES A GREAT CLIP
-1. It opens with a hook in the first sentence: a bold claim, a surprising fact, a question, the start of a story, a strong opinion or a conflict. It never opens with a greeting, filler ("so", "um", "okay") or a reference to something the viewer has not heard ("as I said", "that's why", "this one").
-2. It makes sense on its own, with no earlier context.
-3. It has a payoff (a punchline, an answer, a lesson, a twist or a clear conclusion) and it ends right after it. Never end mid-thought.
-4. The content is genuinely interesting: counter-intuitive ideas, concrete numbers or examples, mistakes and lessons, emotional or funny stories, strong opinions, practical tips, clear "why" and "how" explanations.
-5. Length: {min_len} to {max_len} seconds. Use several consecutive lines to reach it.
+LOOK FOR: a surprising or counter-intuitive claim, a story with tension and a turn, a confession or mistake, a heated opinion or disagreement, a genuinely funny exchange, or a concrete number or method people would save.
+REJECT: greetings, intros and outros, sponsor reads, subscribe requests, small talk, setup with no payoff, and openings that point back ("that", "like I said", "and so", "as I said").
 
-SKIP: intros and outros, sponsor reads, housekeeping, "like and subscribe", small talk, long setup without payoff, lists of names, anything that needs earlier context.
+A clip is consecutive lines, {min_len} to {max_len} seconds long.
+- first_line: the #number of the sentence that grabs attention (skip any warm-up before it).
+- last_line: the #number where the payoff lands (never end mid-thought).
 {prefer}
-SCORING (be strict): 10 = would go viral, 8-9 = very strong, 7 = good, below 7 = do not return it.
-Return at most {per} clips. Return fewer, or an empty list, if there are no strong moments.
+Rate each from 0 to 10, honestly and differently from each other:
+- hook: would the first sentence stop a scroll?
+- payoff: does it deliver a clear ending?
+- standalone: understandable with zero context?
+- emotion: surprise, humour, anger or inspiration?
 
-TIMES: "start" must be copied from the start of the first line you choose and "end" from the end of the last line you choose. Never invent times.
+Return at most {per} clips, or an empty list if there are no strong moments.
 
-Return only JSON in this shape:
-{{"clips":[{{"start":<seconds>,"end":<seconds>,"hook_line":"<first sentence of the clip, copied from the transcript>","why":"<one short sentence on why it works>","score":<7-10>}}]}}
+Return only JSON matching the schema:
+{{"clips":[{{"first_line":<int>,"last_line":<int>,"hook":<0-10>,"payoff":<0-10>,"standalone":<0-10>,"emotion":<0-10>}}]}}
 
 TRANSCRIPT:
 {lines}'''
 
 
+def _ai_score(c: dict) -> float | None:
+    """Compute weighted 4-axis score (0-10), or fall back to single `score` field."""
+    axes = ("hook", "payoff", "standalone", "emotion")
+    if all(k in c for k in axes):
+        try:
+            vals = [max(0.0, min(10.0, float(c[k]))) for k in axes]
+        except (TypeError, ValueError):
+            return None
+        return 0.40 * vals[0] + 0.25 * vals[1] + 0.20 * vals[2] + 0.15 * vals[3]
+    try:
+        return float(c["score"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _near_scene(t: float, scenes) -> bool:
+    return any(abs(s - t) <= 1.5 for s in (scenes or ()))
+
+
+def _call_chat_json(model: str, system: str, user: str, num_ctx: int):
+    fn = ollama_mgr.chat_json
+    sig = inspect.signature(fn)
+    if "format_schema" in sig.parameters or any(
+        p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    ):
+        return fn(model, system, user, num_ctx, temperature=0.2, format_schema=CLIP_SCHEMA)
+    return fn(model, system, user, num_ctx)
+
+
 def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", uploader="",
-             progress=lambda f, m: None, cancelled=lambda: False, n: int = 3):
+             progress=lambda f, m: None, cancelled=lambda: False, n: int = 3,
+             scenes=(), min_score: float = MIN_SCORE):
+    indexed = [{**s, "_idx": idx} for idx, s in enumerate(segs)]
     overlap = max(30, tier.chunk_seconds // 7)
-    windows = make_windows(segs, tier.chunk_seconds, overlap)
+    windows = make_windows(indexed, tier.chunk_seconds, overlap)
     # Only spend AI time on the most promising windows (big speed-up on weaker PCs)
     ranked = []
     for idx, w in enumerate(windows):
@@ -195,7 +264,7 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
         ranked.append((best, idx))
     keep = sorted(idx for _, idx in sorted(ranked, reverse=True)[:tier.max_llm_chunks])
     per = 3 if tier.key == "basic" else 4
-    ctx = min(tier.num_ctx, 4096) or 4096
+    ctx = min(max(tier.num_ctx, 4096), 8192)
     min_chunks = min(len(keep), max(2, n))
     found = []
     for k, idx in enumerate(keep):
@@ -204,9 +273,11 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
         progress(k / max(len(keep), 1), f"AI is reading part {k + 1} of {len(keep)}...")
         try:
             with ollama_mgr.cancellable(cancelled):
-                data = ollama_mgr.chat_json(tier.llm, SYSTEM,
-                                            prompt_a(windows[idx], per, min_len, max_len, focus, video_title, uploader),
-                                            ctx)
+                data = _call_chat_json(
+                    tier.llm, SYSTEM,
+                    prompt_a(windows[idx], per, min_len, max_len, focus, video_title, uploader),
+                    ctx,
+                )
         except ollama_mgr.Cancelled:
             raise
         except Exception:
@@ -215,22 +286,22 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
         for c in (clips if isinstance(clips, list) else []):
             if not isinstance(c, dict):
                 continue
-            try:
-                ai = float(c.get("score", 0))
-            except (TypeError, ValueError):
-                continue
-            if ai < 6:
+            ai = _ai_score(c)
+            if ai is None or ai < min_score:
                 continue
             sn = snap(c, segs, min_len, max_len)
             if not sn:
                 continue
+            sn.pop("_idx", None)
             mean_e, _ = _energy_at(energy, sn["start"], sn["end"])
             score = ai + 0.5 * mean_e
             if BAD_OPEN.match(segs[sn["i"]]["text"].strip()):
                 score -= 2.0
             if SENTENCE_END.search(segs[sn["j"]]["text"].strip()):
                 score += 0.3
-            sn.update(score=round(score, 3), source="ai")
+            if _near_scene(sn["start"], scenes) or _near_scene(sn["end"], scenes):
+                score += 0.3
+            sn.update(score=round(score, 3), ai_score=round(ai, 2), source="ai")
             found.append(sn)
         # Early exit once we have inspected the top chunks and already have enough strong non-overlapping clips
         if k + 1 >= min_chunks:
@@ -241,13 +312,14 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
 
 
 def pick_clips(segs, energy, tier, n, min_len, max_len, focus="", video_title="", uploader="",
-               progress=lambda f, m: None, cancelled=lambda: False):
+               progress=lambda f, m: None, cancelled=lambda: False, scenes=(), min_score: float = MIN_SCORE):
     """Returns up to n clips sorted by start time. The AI is strict, so it may return fewer than n."""
     ai = []
     if tier.llm:
         try:
             ollama_mgr.ensure_running()
-            ai = llm_pick(segs, energy, tier, min_len, max_len, focus, video_title, uploader, progress, cancelled, n=n)
+            ai = llm_pick(segs, energy, tier, min_len, max_len, focus, video_title, uploader,
+                          progress, cancelled, n=n, scenes=scenes, min_score=min_score)
         except ollama_mgr.Cancelled:
             raise
         except Exception:

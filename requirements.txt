@@ -4,3 +4,6 @@ requests>=2.31
 numpy>=1.26
 faster-whisper>=1.0
 pywebview>=5.0
+opencv-python-headless>=4.10
+google-api-python-client>=2.140
+google-auth-oauthlib>=1.2

@@ -196,6 +196,7 @@ def _main():
     args = ap.parse_args()
     config.ensure_dirs()
     config.cleanup_stale_work()
+    config.cleanup_cache()
     if args.cli:
         return run_cli(args)
 
