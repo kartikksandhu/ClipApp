@@ -158,7 +158,7 @@ button.destructive:hover:not(:disabled){background:var(--bad-bg);border-color:va
 button.icon-btn{padding:5px 8px;min-width:30px}
 button.lg{min-height:34px;padding:6px 16px}
 
-button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[tabindex]:focus-visible{
   outline:2px solid var(--accent);outline-offset:2px;
 }
 
@@ -170,15 +170,15 @@ button:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-v
 .pill-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);flex-shrink:0}
 
 /* Inputs */
-input[type=text],input[type=number],select{
+input[type=text],input[type=number],input[type=password],select,textarea{
   width:100%;min-height:32px;background:var(--surface-2);color:var(--ink);
   border:1px solid var(--sep);border-radius:var(--radius-sm);
   padding:5px 10px;font:inherit;font-size:13px;
   transition:border-color .12s ease,background .12s ease;
 }
-input[type=text]:hover,input[type=number]:hover,select:hover{border-color:var(--sep-strong)}
-input[type=text]:focus,input[type=number]:focus,select:focus{border-color:var(--accent);background:var(--surface)}
-input::placeholder{color:var(--ink-3)}
+input[type=text]:hover,input[type=number]:hover,input[type=password]:hover,select:hover,textarea:hover{border-color:var(--sep-strong)}
+input[type=text]:focus,input[type=number]:focus,input[type=password]:focus,select:focus,textarea:focus{border-color:var(--accent);background:var(--surface)}
+input::placeholder,textarea::placeholder{color:var(--ink-3)}
 
 input[type=range]{
   width:100%;accent-color:var(--accent);height:4px;cursor:pointer;
@@ -341,11 +341,16 @@ label.field-lbl{
   text-transform:uppercase;letter-spacing:.06em;margin:0 0 10px;
 }
 
-.source-row{display:flex;gap:8px;align-items:center}
+.source-row{display:flex;gap:8px;align-items:flex-start}
 .input-wrap{position:relative;flex:1;min-width:0}
-.input-wrap.has-clear input{padding-right:28px}
+.input-wrap.has-clear input,.input-wrap.has-clear textarea{padding-right:28px}
+.source-input{
+  display:block;resize:none;height:32px;min-height:32px;max-height:108px;
+  overflow:hidden;white-space:nowrap;line-height:20px;
+}
+.source-input.is-multi{white-space:pre;overflow-y:auto}
 .clear-btn{
-  position:absolute;right:4px;top:50%;transform:translateY(-50%);
+  position:absolute;right:4px;top:16px;transform:translateY(-50%);
   width:22px;height:22px;min-height:22px;padding:0;border:none;
   background:transparent;color:var(--ink-3);border-radius:4px;
 }
@@ -358,7 +363,7 @@ label.field-lbl{
   display:inline-flex;align-items:center;gap:5px;padding:1px 7px;border-radius:4px;
   background:var(--surface-2);border:1px solid var(--sep);color:var(--ink-2);font-weight:500;
 }
-.drop-active .input-wrap input{border-color:var(--accent);background:var(--accent-tint)}
+.drop-active .input-wrap input,.drop-active .input-wrap textarea{border-color:var(--accent);background:var(--accent-tint)}
 
 .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
@@ -875,7 +880,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <h2 class="section-hd">Source</h2>
         <div class="source-row">
           <div class="input-wrap" id="sourceWrap">
-            <textarea id="source" rows="1" aria-label="Video Links, Playlist, or File Path" placeholder="Paste URL(s), playlist, or file path…" style="min-height:36px;max-height:120px;resize:vertical;padding-right:28px;line-height:1.4"></textarea>
+            <textarea id="source" class="source-input" rows="1" aria-label="Video Links, Playlist, or File Path" placeholder="Paste URL(s), playlist, or file path…"></textarea>
             <button type="button" id="btnClearSource" class="clear-btn hidden" aria-label="Clear source" title="Clear">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
             </button>
@@ -1841,7 +1846,15 @@ let pendingBatchPayload = null;
 let pendingBatchItems = [];
 
 function updateSourceChip() {
-  const v = $('source').value.trim();
+  const el = $('source');
+  const raw = el.value;
+  const isMulti = raw.includes('\n');
+  el.classList.toggle('is-multi', isMulti);
+  el.style.height = '32px';
+  if (isMulti) {
+    el.style.height = Math.min(Math.max(el.scrollHeight, 32), 108) + 'px';
+  }
+  const v = raw.trim();
   show('btnClearSource', v.length > 0);
   $('sourceWrap').classList.toggle('has-clear', v.length > 0);
   const lines = v.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
