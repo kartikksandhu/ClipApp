@@ -1,4 +1,5 @@
 """The whole job: download -> transcribe -> find moments -> render clips."""
+import difflib
 import gc
 import hashlib
 import json
@@ -6,6 +7,7 @@ import os
 import re
 import shutil
 import time
+import uuid
 from pathlib import Path
 
 from . import config, hardware, metadata, models, ollama_mgr, picker, render, tools
@@ -24,6 +26,64 @@ def slug(text: str, limit: int = 40) -> str:
 def safe_name(text: str) -> str:
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", text).strip(" .")
     return s[:80] or "video"
+
+
+def _is_playlist_url(url: str) -> bool:
+    return bool(re.match(r"^https?://", url) and re.search(r"([?&]list=|/playlist\b|/videos\b)", url, re.I))
+
+
+def expand_sources(raw_sources: list[str], max_items: int = 10) -> dict:
+    """Split multi-line sources and expand playlist URLs using yt-dlp --flat-playlist -J, capped at `max_items`."""
+    import subprocess
+
+    cap = max(1, min(int(max_items or 10), 25))
+    lines = []
+    for raw in raw_sources:
+        for part in str(raw or "").splitlines():
+            p = part.strip().strip('"')
+            if p:
+                lines.append(p)
+
+    items: list[dict] = []
+    total_found = 0
+    for src in lines:
+        if len(items) >= cap:
+            total_found += 1
+            continue
+        if not os.path.exists(src) and _is_playlist_url(src):
+            try:
+                cmd = [
+                    tools.ensure_ytdlp(), "--flat-playlist", "--no-warnings",
+                    "--playlist-end", str(cap - len(items)), "-J", src,
+                ]
+                r = subprocess.run(cmd, capture_output=True, text=True, timeout=45,
+                                   errors="replace", **tools.popen_kwargs())
+                if r.returncode == 0 and r.stdout.strip():
+                    info = json.loads(r.stdout)
+                    entries = info.get("entries") or []
+                    if entries:
+                        total_found += int(info.get("playlist_count") or len(entries))
+                        for e in entries:
+                            if len(items) >= cap:
+                                break
+                            u = e.get("webpage_url") or e.get("url") or ""
+                            if u and not u.startswith("http") and e.get("id"):
+                                u = f"https://www.youtube.com/watch?v={e['id']}"
+                            if u:
+                                items.append({"source": u, "title": str(e.get("title") or u)})
+                        continue
+            except Exception:
+                pass
+        items.append({"source": src, "title": Path(src).stem if os.path.exists(src) else src})
+        total_found += 1
+
+    return {
+        "items": items[:cap],
+        "count": min(len(items), cap),
+        "total_found": max(total_found, len(items[:cap])),
+        "truncated": total_found > cap or len(items) > cap,
+        "max_items": cap,
+    }
 
 
 # ---------- stages ----------
@@ -278,6 +338,17 @@ def _transcript_cache_path(source_key: str, whisper_model: str, glossary: str) -
     return config.CACHE_DIR / f"tr_{h}.transcript.json"
 
 
+def _write_manifests(folder: Path, clips: list[dict]) -> None:
+    (folder / "clips.json").write_text(json.dumps(clips, indent=2), encoding="utf-8")
+    blocks = []
+    for i, c in enumerate(clips, 1):
+        blocks.append(
+            f"Clip {i}: {c['file'].split('/')[-1]}\nTitle: {c['title']}\nOn-screen hook: {c['hook']}\n"
+            f"Tags: {c['tags']}\nDescription:\n{c['description']}\n"
+        )
+    (folder / "upload_info.txt").write_text("\n----------------------------------------\n\n".join(blocks), encoding="utf-8")
+
+
 # ---------- the job ----------
 
 def run_job(job):
@@ -299,12 +370,14 @@ def run_job(job):
             job.set("download", 0.15, "Using your video file")
             st = src.stat()
             source_key = f"file:{src.resolve()}:{st.st_mtime_ns}:{st.st_size}"
+            job.src_path = str(src)
         else:
             if not re.match(r"^https?://", src_in):
                 raise RuntimeError("That does not look like a link or a video file.")
             source_key = f"url:{src_in}"
             if cache_on:
-                config.cleanup_cache(settings.get("cache_keep_days", 7))
+                protect = getattr(job, "protected_paths", lambda: ())()
+                config.cleanup_cache(settings.get("cache_keep_days", 7), protect=protect)
                 cached_mp4, cached_info = _url_cache_paths(src_in)
                 if cached_mp4.exists() and cached_mp4.stat().st_size > 0:
                     try:
@@ -333,9 +406,11 @@ def run_job(job):
                         encoding="utf-8",
                     )
                     src = cached_mp4
+                job.src_path = str(src)
             else:
                 job.set("download", 0.02, "Downloading video...")
                 src = download(job, src_in, work, tier)
+                job.src_path = ""
         job.check()
 
         glossary = str(o.get("glossary", ""))
@@ -375,26 +450,40 @@ def run_job(job):
             job.check()
             scenes = scene_changes(job, src)
             job.check()
-            if cache_on:
-                try:
-                    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                    tr_path.write_text(
-                        json.dumps({
-                            "segments": segs,
-                            "words": words,
-                            "duration": duration,
-                            "energy": energy,
-                            "scenes": scenes,
-                        }),
-                        encoding="utf-8",
-                    )
-                except Exception:
-                    pass
         if not segs:
             raise RuntimeError("No speech was found in this video.")
 
+        out_root = Path(settings["output_dir"])
+        folder = out_root / safe_name(job.title or "video")
+        if folder.exists():
+            folder = out_root / f"{safe_name(job.title or 'video')} {time.strftime('%Y-%m-%d %H%M')}"
+        folder.mkdir(parents=True, exist_ok=True)
+
+        tr_payload = json.dumps({
+            "segments": segs,
+            "words": words,
+            "duration": duration,
+            "energy": energy,
+            "scenes": scenes,
+        })
+        if cache_on:
+            try:
+                config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                if not loaded_cache or not tr_path.exists():
+                    tr_path.write_text(tr_payload, encoding="utf-8")
+                job.transcript_cache_path = str(tr_path)
+            except Exception:
+                local_tr = folder / ".transcript.json"
+                local_tr.write_text(tr_payload, encoding="utf-8")
+                job.transcript_cache_path = str(local_tr)
+        else:
+            local_tr = folder / ".transcript.json"
+            local_tr.write_text(tr_payload, encoding="utf-8")
+            job.transcript_cache_path = str(local_tr)
+
         focus = str(o.get("focus", "")).strip()
         source_url = src_in if re.match(r"^https?://", src_in) else ""
+        llm_model = ollama_mgr.effective_llm(tier, settings)
         try:
             job.set("pick", 0.60, "Finding the best moments...")
             n = int(o.get("clips", 3))
@@ -403,7 +492,8 @@ def run_job(job):
                 segs, energy, tier, n, int(o.get("min_len", 20)), int(o.get("max_len", 60)),
                 focus=focus, video_title=job.title, uploader=job.uploader,
                 progress=lambda f, m: job.set("pick", 0.60 + 0.08 * f, m),
-                cancelled=lambda: job.cancelled, scenes=scenes, min_score=min_score)
+                cancelled=lambda: job.cancelled, scenes=scenes, min_score=min_score,
+                model_override=llm_model)
             job.check()
             if not picks:
                 raise RuntimeError("Could not find any good moments. Try a longer video or a shorter minimum clip length.")
@@ -414,18 +504,16 @@ def run_job(job):
                 job.set("pick", 0.68 + 0.04 * (k - 1) / len(picks), f"Writing title and description {k} of {len(picks)}...")
                 excerpt = _seg_text(segs[c["i"]:c["j"] + 1]) if "i" in c else ""
                 metas.append(metadata.write(tier, excerpt, job.title, job.uploader, focus, source_url,
-                                            cancelled=lambda: job.cancelled))
+                                            cancelled=lambda: job.cancelled, model_override=llm_model))
         finally:
-            if tier.llm:
-                ollama_mgr.unload(tier.llm)    # free the memory before the video editing starts
+            if llm_model:
+                ollama_mgr.unload(llm_model)    # free the memory before the video editing starts
 
-        out_root = Path(settings["output_dir"])
-        folder = out_root / safe_name(job.title or "video")
-        if folder.exists():
-            folder = out_root / f"{safe_name(job.title or 'video')} {time.strftime('%Y-%m-%d %H%M')}"
-        folder.mkdir(parents=True, exist_ok=True)
-
-        render_opts = {**o, "has_audio": render.has_audio(str(src))}
+        render_opts = {
+            **o,
+            "has_audio": render.has_audio(str(src)),
+            "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
+        }
         clips = []
         for i, (c, m) in enumerate(zip(picks, metas), 1):
             job.check()
@@ -436,19 +524,230 @@ def run_job(job):
             render.render_clip(str(src), str(out), c["start"], c["end"], words, m["hook"], render_opts, tier, work, job,
                                on_progress=lambda f, i=i, base=base, span=span:
                                job.set("render", base + span * f, f"Editing clip {i} of {len(picks)}... {int(f * 100)}%"))
-            clips.append({"file": out.relative_to(out_root).as_posix(), "path": str(out), "title": m["title"],
-                          "hook": m["hook"], "description": m["description"], "tags": ", ".join(m["tags"]),
-                          "start": c["start"], "end": c["end"], "source": c.get("source", "auto"),
-                          "score": c.get("score", 0)})
+            s0 = max(c["start"] - render.LEAD_IN, 0.0)
+            e0 = c["end"] + render.TAIL
+            clip_words = [w for w in words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+            clip_item = {
+                "file": out.relative_to(out_root).as_posix(),
+                "path": str(out),
+                "title": m["title"],
+                "hook": m["hook"],
+                "description": m["description"],
+                "tags": ", ".join(m["tags"]),
+                "start": c["start"],
+                "end": c["end"],
+                "source": c.get("source", "auto"),
+                "score": c.get("score", 0),
+                "layout": o.get("layout", "fit"),
+                "style": o.get("style", "hormozi"),
+                "color": o.get("color", "auto"),
+                "caption_text": " ".join(w["word"].strip() for w in clip_words if w["word"].strip()),
+                "src_path": job.src_path,
+                "transcript_cache_path": job.transcript_cache_path,
+            }
+            if "ai_score" in c:
+                clip_item["ai_score"] = c["ai_score"]
+            if any(k in c for k in ("hook", "payoff", "standalone", "emotion")):
+                clip_item["scores"] = {k: c[k] for k in ("hook", "payoff", "standalone", "emotion") if k in c}
+            clips.append(clip_item)
             job.clips = list(clips)
 
-        (folder / "clips.json").write_text(json.dumps(clips, indent=2), encoding="utf-8")
-        blocks = []
-        for i, c in enumerate(clips, 1):
-            blocks.append(f"Clip {i}: {c['file'].split('/')[-1]}\nTitle: {c['title']}\nOn-screen hook: {c['hook']}\n"
-                          f"Tags: {c['tags']}\nDescription:\n{c['description']}\n")
-        (folder / "upload_info.txt").write_text("\n----------------------------------------\n\n".join(blocks), encoding="utf-8")
+        _write_manifests(folder, clips)
         job.folder = str(folder)
         job.set("done", 1.0, f"Done! {len(clips)} clips are ready.")
     finally:
         shutil.rmtree(work, ignore_errors=True)
+
+
+def load_job_transcript(job) -> dict:
+    tr = Path(job.transcript_cache_path) if job.transcript_cache_path else None
+    if not tr or not tr.is_file():
+        raise FileNotFoundError("Transcript is no longer available. Re-run the job to generate it.")
+    data = json.loads(tr.read_text(encoding="utf-8"))
+    return {
+        "segments": data.get("segments", []),
+        "words": data.get("words", []),
+        "duration": float(data.get("duration", 0.0)),
+        "source_available": bool(job.src_path and Path(job.src_path).is_file()),
+        "transcript_available": True,
+    }
+
+
+def _merge_edited_words(all_words: list[dict], start: float, end: float, edited_text: str) -> list[dict]:
+    """Map edited caption words back onto original word timestamps inside [start - LEAD_IN, end + TAIL]."""
+    s0 = max(start - render.LEAD_IN, 0.0)
+    e0 = end + render.TAIL
+    orig = [w for w in all_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+    tokens = [t for t in re.split(r"\s+", edited_text.strip()) if t]
+    if not tokens:
+        return []
+    if not orig:
+        step = max((e0 - s0) / len(tokens), 0.1)
+        return [{"word": t, "start": round(s0 + i * step, 3), "end": round(s0 + (i + 0.85) * step, 3)}
+                for i, t in enumerate(tokens)]
+
+    orig_norm = [re.sub(r"\W+", "", w["word"].lower()) for w in orig]
+    new_norm = [re.sub(r"\W+", "", t.lower()) for t in tokens]
+    sm = difflib.SequenceMatcher(None, orig_norm, new_norm)
+    mapped: list[dict] = []
+    for tag, i1, i2, j1, j2 in sm.get_opcodes():
+        if tag == "equal":
+            for oi, nj in zip(range(i1, i2), range(j1, j2)):
+                mapped.append({"word": tokens[nj], "start": orig[oi]["start"], "end": orig[oi]["end"]})
+        elif tag == "replace" and (i2 - i1) == (j2 - j1):
+            for oi, nj in zip(range(i1, i2), range(j1, j2)):
+                mapped.append({"word": tokens[nj], "start": orig[oi]["start"], "end": orig[oi]["end"]})
+        elif tag in ("replace", "insert"):
+            t_start = orig[i1]["start"] if i1 < len(orig) else (orig[-1]["end"] if orig else s0)
+            t_end = orig[i2 - 1]["end"] if (i2 > i1 and i2 - 1 < len(orig)) else min(e0, t_start + 0.4 * (j2 - j1))
+            if t_end <= t_start:
+                t_end = t_start + 0.35 * max(1, j2 - j1)
+            span = (t_end - t_start) / max(1, j2 - j1)
+            for k, nj in enumerate(range(j1, j2)):
+                mapped.append({"word": tokens[nj], "start": round(t_start + k * span, 3),
+                               "end": round(t_start + (k + 0.85) * span, 3)})
+    return mapped
+
+
+def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = None,
+                  style: str | None = None, layout: str | None = None, color: str | None = None,
+                  edited_text: str | None = None, words_override: list[dict] | None = None) -> dict:
+    """Re-render one existing clip with updated trim/style/hook/captions, leaving other clips untouched."""
+    if not job.src_path or not Path(job.src_path).is_file():
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+    tr = load_job_transcript(job)
+    if idx < 0 or idx >= len(job.clips):
+        raise IndexError("Clip index out of range")
+    if end - start < 2.0:
+        raise ValueError("Clip must be at least 2 seconds long.")
+
+    settings = config.load_settings()
+    tier = hardware.TIERS.get(settings.get("tier") or "") or hardware.TIERS["lite"]
+    clip = dict(job.clips[idx])
+    new_hook = clip["hook"] if hook is None else hook.strip()
+    new_style = style or clip.get("style") or job.opts.get("style", "hormozi")
+    new_layout = layout or clip.get("layout") or job.opts.get("layout", "fit")
+    new_color = color or clip.get("color") or job.opts.get("color", "auto")
+
+    words = tr["words"]
+    if words_override is not None:
+        render_words = words_override
+    elif edited_text is not None:
+        render_words = _merge_edited_words(words, start, end, edited_text)
+    else:
+        render_words = words
+
+    work = config.WORK_DIR / f"re_{job.id}_{uuid.uuid4().hex[:6]}"
+    work.mkdir(parents=True, exist_ok=True)
+    target = Path(clip["path"])
+    tmp_out = work / target.name
+    try:
+        render_opts = {
+            **job.opts,
+            "style": new_style,
+            "layout": new_layout,
+            "color": new_color,
+            "has_audio": render.has_audio(job.src_path),
+            "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
+        }
+        render.render_clip(job.src_path, str(tmp_out), start, end, render_words, new_hook, render_opts, tier, work)
+        os.replace(str(tmp_out), str(target))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    s0 = max(start - render.LEAD_IN, 0.0)
+    e0 = end + render.TAIL
+    used_words = [w for w in render_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+    clip.update({
+        "start": round(float(start), 2),
+        "end": round(float(end), 2),
+        "hook": new_hook,
+        "style": new_style,
+        "layout": new_layout,
+        "color": new_color,
+        "caption_text": edited_text.strip() if edited_text is not None else " ".join(
+            w["word"].strip() for w in used_words if w["word"].strip()
+        ),
+    })
+    job.clips[idx] = clip
+    if job.folder:
+        _write_manifests(Path(job.folder), job.clips)
+    return clip
+
+
+def create_custom_clip(job, start: float, end: float, title: str = "", hook: str = "") -> int:
+    """Create and render a manual clip from [start, end] using the job's cached source and transcript."""
+    if not job.src_path or not Path(job.src_path).is_file():
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+    tr = load_job_transcript(job)
+    if end - start < 3.0 or end - start > 180.0:
+        raise ValueError("Custom clip length must be between 3 and 180 seconds.")
+
+    settings = config.load_settings()
+    tier = hardware.TIERS.get(settings.get("tier") or "") or hardware.TIERS["lite"]
+    segs, words = tr["segments"], tr["words"]
+    chosen = [s for s in segs if s["end"] >= start and s["start"] <= end]
+    excerpt = _seg_text(chosen) or f"Clip from {start:.0f}s to {end:.0f}s"
+
+    source_url = job.source if re.match(r"^https?://", job.source) else ""
+    llm_model = ollama_mgr.effective_llm(tier, settings)
+    try:
+        if llm_model:
+            ollama_mgr.ensure_running()
+        meta = metadata.write(tier, excerpt, job.title, job.uploader, str(job.opts.get("focus", "")),
+                              source_url, model_override=llm_model)
+    finally:
+        if llm_model:
+            ollama_mgr.unload(llm_model)
+
+    if title and title.strip():
+        meta["title"] = title.strip()[:100]
+    if hook and hook.strip():
+        meta["hook"] = hook.strip()[:80]
+
+    out_root = Path(settings["output_dir"])
+    folder = Path(job.folder) if job.folder else (out_root / safe_name(job.title or "video"))
+    folder.mkdir(parents=True, exist_ok=True)
+    idx = len(job.clips) + 1
+    out = folder / f"{idx:02d}_{slug(meta['title'])}.mp4"
+    while out.exists():
+        idx += 1
+        out = folder / f"{idx:02d}_{slug(meta['title'])}.mp4"
+
+    work = config.WORK_DIR / f"custom_{job.id}_{uuid.uuid4().hex[:6]}"
+    work.mkdir(parents=True, exist_ok=True)
+    try:
+        render_opts = {
+            **job.opts,
+            "has_audio": render.has_audio(job.src_path),
+            "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
+        }
+        render.render_clip(job.src_path, str(out), start, end, words, meta["hook"], render_opts, tier, work)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+    s0 = max(start - render.LEAD_IN, 0.0)
+    e0 = end + render.TAIL
+    clip_words = [w for w in words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+    clip_item = {
+        "file": out.relative_to(out_root).as_posix(),
+        "path": str(out),
+        "title": meta["title"],
+        "hook": meta["hook"],
+        "description": meta["description"],
+        "tags": ", ".join(meta["tags"]),
+        "start": round(float(start), 2),
+        "end": round(float(end), 2),
+        "source": "manual",
+        "score": 0,
+        "layout": job.opts.get("layout", "fit"),
+        "style": job.opts.get("style", "hormozi"),
+        "color": job.opts.get("color", "auto"),
+        "caption_text": " ".join(w["word"].strip() for w in clip_words if w["word"].strip()),
+        "src_path": job.src_path,
+        "transcript_cache_path": job.transcript_cache_path,
+    }
+    job.clips.append(clip_item)
+    job.folder = str(folder)
+    _write_manifests(folder, job.clips)
+    return len(job.clips) - 1

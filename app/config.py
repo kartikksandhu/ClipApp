@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 APP_NAME = "ClipApp"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 
 def _app_dir() -> Path:
@@ -44,8 +44,8 @@ def cleanup_stale_work() -> None:
             shutil.rmtree(item, ignore_errors=True)
 
 
-def cleanup_cache(keep_days: float | None = None) -> int:
-    """Remove cached downloads and transcripts older than `keep_days` days."""
+def cleanup_cache(keep_days: float | None = None, protect=()) -> int:
+    """Remove cached downloads and transcripts older than `keep_days` days, skipping protected paths."""
     import time
     if not CACHE_DIR.exists():
         return 0
@@ -53,11 +53,22 @@ def cleanup_cache(keep_days: float | None = None) -> int:
         keep_days = float(load_settings().get("cache_keep_days", 7))
     if keep_days <= 0:
         return 0
+    protected = set()
+    for p in (protect or ()):
+        if not p:
+            continue
+        try:
+            rp = Path(p).resolve()
+            protected.add(rp)
+            if rp.name.startswith("dl_") and rp.suffix == ".mp4":
+                protected.add(rp.with_suffix(".info.json"))
+        except OSError:
+            pass
     cutoff = time.time() - keep_days * 86400
     removed = 0
     for item in CACHE_DIR.iterdir():
         try:
-            if item.is_file() and item.stat().st_mtime < cutoff:
+            if item.is_file() and item.resolve() not in protected and item.stat().st_mtime < cutoff:
                 item.unlink(missing_ok=True)
                 removed += 1
         except OSError:
@@ -79,6 +90,9 @@ DEFAULTS = {
     "output_dir": str(default_output_dir()),
     "cache_enabled": True,
     "cache_keep_days": 7,
+    "ollama_model": "",
+    "force_cpu_encode": False,
+    "studio_prefs": {},
 }
 
 _lock = threading.Lock()

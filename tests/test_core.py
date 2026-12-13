@@ -137,9 +137,10 @@ def test_metadata_finalize_and_fallback(monkeypatch):
 
 def test_ass_and_path_escape():
     words = [{"word": w, "start": i * .4, "end": i * .4 + .3} for i, w in enumerate("So this is {it}, really. Wow".split())]
-    ass = render.make_ass(words, 1400, "Hook {x} text", 480, 3)
+    ass = render.make_ass(words, 1320, "Hook {x} text", 480, 3, cta="Follow", dur=12.0)
     assert "HOOK  TEXT" in ass or "HOOK X TEXT" in ass.replace("  ", " ") or "HOOK" in ass
     assert "{it}" not in ass.replace("{\\", "")
+    assert "pos(540,1465)" in ass
     assert render.ff_path(r"C:\Users\me\a b.ass") == "C\\:/Users/me/a b.ass"
 
 
@@ -255,3 +256,91 @@ def test_render_zoom_effects_music_sfx_and_face_track(sample_video, tmp_path):
         hardware.TIERS["lite"], tmp_path,
     )
     assert probe(out_track) == "1080,1920"
+
+
+def test_yunet_face_detector_and_haar_fallback(sample_video, monkeypatch):
+    import cv2
+    import numpy as np
+
+    assert render._yunet_path() and render._yunet_path().endswith("face_detection_yunet_2023mar.onnx")
+    kind, det = render._load_face_detector(cv2)
+    assert kind == "yunet" and det is not None
+    det.setInputSize((480, 270))
+    # Verify inference handles dark/low-light and blank no-face frames without error
+    _, none_dark = det.detect(np.full((270, 480, 3), 12, dtype=np.uint8))
+    assert none_dark is None or len(none_dark) == 0
+
+    # No-face video returns None cleanly
+    assert render.face_expr(str(sample_video), 1.0, 5.0, [(0.0, 5.0)]) is None
+
+    # Moving face detections yield smooth piecewise crop expression
+    class FakeYuNet:
+        def __init__(self): self.i = 0
+        def setInputSize(self, sz): pass
+        def detect(self, frame):
+            x = 80 + (self.i * 35) % 240
+            self.i += 1
+            return 1, np.array([[x, 40, 90, 110, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0.92]], dtype=np.float32)
+
+    orig_loader = render._load_face_detector
+    monkeypatch.setattr(render, "_load_face_detector", lambda _cv2: ("yunet", FakeYuNet()))
+    expr = render.face_expr(str(sample_video), 1.0, 4.0, [(0.0, 4.0)])
+    assert expr and expr.startswith("min(max((") and "if(lt(t," in expr
+
+    # Fallback to Haar when YuNet path is missing
+    monkeypatch.setattr(render, "_yunet_path", lambda: None)
+    monkeypatch.setattr(render, "_load_face_detector", orig_loader)
+    fb_kind, fb_det = render._load_face_detector(cv2)
+    assert fb_kind == "haar" and fb_det is not None
+
+
+def test_encoder_selection_and_runtime_fallback(sample_video, tmp_path, monkeypatch):
+    import pytest
+    from app import tools
+
+    # 1) Probe caches and returns a known encoder
+    monkeypatch.setattr(render, "_BEST_ENCODER", None)
+    best = render._best_encoder()
+    assert best in ("h264_nvenc", "h264_qsv", "h264_amf", "libx264")
+    assert render._video_codec_args("h264_nvenc", hardware.TIERS["standard"])[0:2] == ["-c:v", "h264_nvenc"]
+    assert "-global_quality" in render._video_codec_args("h264_qsv", hardware.TIERS["standard"])
+    assert "-qp_i" in render._video_codec_args("h264_amf", hardware.TIERS["standard"])
+
+    # 2) Runtime failure of a hardware encoder falls back cleanly to libx264
+    calls = []
+    real_stream = tools.run_stream
+
+    def fail_hw_once(cmd, on_line, job=None):
+        calls.append(cmd)
+        if "h264_nvenc" in cmd:
+            return 1, ["mock nvenc error"]
+        return real_stream(cmd, on_line, job)
+
+    monkeypatch.setattr(render, "_BEST_ENCODER", "h264_nvenc")
+    monkeypatch.setattr(tools, "run_stream", fail_hw_once)
+    out = tmp_path / "fallback.mp4"
+    render.render_clip(str(sample_video), str(out), 2, 10, [], "Fallback", {"layout": "fit", "subs": False},
+                       hardware.TIERS["lite"], tmp_path)
+    assert len(calls) == 2 and "h264_nvenc" in calls[0] and "libx264" in calls[1]
+    assert probe(out) == "1080,1920"
+
+    # 3) force_cpu_encode bypasses hardware encoder
+    calls.clear()
+    out_cpu = tmp_path / "cpu.mp4"
+    render.render_clip(str(sample_video), str(out_cpu), 2, 10, [], "CPU",
+                       {"layout": "fit", "subs": False, "force_cpu_encode": True},
+                       hardware.TIERS["lite"], tmp_path)
+    assert len(calls) == 1 and "libx264" in calls[0]
+    assert probe(out_cpu) == "1080,1920"
+
+
+def test_hardware_encoder_render(sample_video, tmp_path, monkeypatch):
+    import pytest
+    monkeypatch.setattr(render, "_BEST_ENCODER", None)
+    enc = render._best_encoder()
+    if enc == "libx264":
+        pytest.skip("No working hardware H.264 encoder available on this machine")
+    out = tmp_path / f"hw_{enc}.mp4"
+    render.render_clip(str(sample_video), str(out), 2, 10, [], "GPU",
+                       {"layout": "fit", "subs": False}, hardware.TIERS["standard"], tmp_path)
+    assert probe(out) == "1080,1920"

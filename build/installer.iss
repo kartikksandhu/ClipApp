@@ -1,6 +1,8 @@
 ; Inno Setup script -> Output\ClipApp-Setup.exe
 #define AppName "ClipApp"
-#define AppVersion "0.2.0"
+#ifndef AppVersion
+#define AppVersion "0.3.0"
+#endif
 
 [Setup]
 AppId={{B7C1F3E2-5A64-4C8E-9D21-3F0E6A9C7D11}

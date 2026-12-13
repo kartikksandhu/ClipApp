@@ -581,10 +581,41 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
 .pf-captions .hl{color:#FFFF00}
 .pf-captions .emph{color:#FFA500;font-size:1.1em}
 .pf-cta{
-  position:absolute;left:50%;bottom:10.5%;transform:translateX(-50%);z-index:4;
+  position:absolute;left:50%;top:76.3%;transform:translate(-50%,-50%);z-index:4;
   color:#FFFFFF;font-size:11px;font-weight:700;padding:3px 9px;border-radius:4px;
   background:rgba(0,0,0,.55);border:1px solid rgba(255,255,255,.18);
   white-space:nowrap;max-width:86%;overflow:hidden;text-overflow:ellipsis;
+}
+.pf-safe-zones{position:absolute;inset:0;z-index:6;pointer-events:none}
+.sz-band{
+  position:absolute;background:rgba(255,59,48,.22);border:1px dashed rgba(255,99,88,.75);
+  display:flex;align-items:center;justify-content:center;
+  font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:rgba(255,220,218,.95);
+  text-shadow:0 1px 2px rgba(0,0,0,.85);
+}
+.sz-top{top:0;left:0;right:0;height:8.3%}
+.sz-right{right:0;top:44%;width:15%;height:34%;writing-mode:vertical-rl}
+.sz-bottom{bottom:0;left:0;right:0;height:22%}
+.sz-box{
+  position:absolute;top:8.3%;left:4%;right:15%;bottom:22%;
+  border:1px dashed rgba(52,211,153,.85);border-radius:6px;
+}
+.score-pills{display:flex;flex-wrap:wrap;gap:5px;width:100%;max-width:270px}
+.score-pill{
+  font-size:11px;font-weight:500;padding:2px 7px;border-radius:5px;
+  background:var(--surface);border:1px solid var(--sep);color:var(--ink-2);
+}
+.guide-box{
+  padding:10px 12px;border-radius:var(--radius-sm);
+  background:var(--surface);border:1px solid var(--sep);
+  font-size:11.5px;line-height:1.5;color:var(--ink-2);
+}
+.guide-box ol{margin:6px 0 0 18px;padding:0}
+.guide-box li{margin-bottom:3px}
+.guide-warn{
+  margin-top:6px;padding:6px 8px;border-radius:4px;
+  background:rgba(255,159,10,.12);border:1px solid rgba(255,159,10,.35);
+  color:var(--ink);font-size:11px;
 }
 
 .stage-specs{
@@ -749,6 +780,27 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   background:var(--surface-2);border:1px solid var(--sep);color:var(--ink);font-family:inherit;
 }
 textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
+.reedit-row{padding:11px 16px;border-bottom:1px solid var(--sep);background:var(--surface)}
+.nudge-group{display:flex;align-items:center;gap:4px}
+.nudge-group button{min-height:26px;padding:2px 7px;font-size:11.5px}
+.nudge-group input{width:72px;min-height:26px;padding:3px 6px;font-size:12px}
+.tr-wrap{display:flex;flex-direction:column;gap:12px;height:100%;min-height:0}
+.tr-toolbar{
+  display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  padding:12px 14px;border-radius:var(--radius-lg);background:var(--surface);border:1px solid var(--sep);
+}
+.tr-list{
+  flex:1;overflow-y:auto;border-radius:var(--radius-lg);background:var(--surface);border:1px solid var(--sep);
+  padding:6px;display:flex;flex-direction:column;gap:3px;
+}
+.tr-seg{
+  display:flex;align-items:flex-start;gap:10px;padding:8px 10px;border-radius:var(--radius-sm);
+  border:1px solid transparent;cursor:pointer;text-align:left;background:transparent;width:100%;
+  font-size:13px;line-height:1.45;color:var(--ink);justify-content:flex-start;
+}
+.tr-seg:hover{background:var(--surface-2)}
+.tr-seg.in-range{background:var(--accent-tint);border-color:var(--accent)}
+.tr-ts{font-size:11.5px;color:var(--ink-3);min-width:86px;flex-shrink:0;padding-top:2px}
 
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
@@ -823,7 +875,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <h2 class="section-hd">Source</h2>
         <div class="source-row">
           <div class="input-wrap" id="sourceWrap">
-            <input type="text" id="source" aria-label="Video Link or File Path" placeholder="Paste YouTube/Kick URL or file path…">
+            <textarea id="source" rows="1" aria-label="Video Links, Playlist, or File Path" placeholder="Paste URL(s), playlist, or file path…" style="min-height:36px;max-height:120px;resize:vertical;padding-right:28px;line-height:1.4"></textarea>
             <button type="button" id="btnClearSource" class="clear-btn hidden" aria-label="Clear source" title="Clear">
               <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
             </button>
@@ -832,7 +884,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         </div>
         <div class="source-meta">
           <span id="sourceTypeChip" class="source-chip">Ready for link or file</span>
-          <span class="subtle">YouTube · Kick · Local video</span>
+          <span class="subtle">1 per line for batch · Playlists OK</span>
         </div>
       </div>
 
@@ -1131,8 +1183,10 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         <button type="button" role="tab" class="active" data-stage="preview" aria-selected="true">Frame Preview</button>
         <button type="button" role="tab" id="tabPipeline" data-stage="pipeline" aria-selected="false" class="hidden">Pipeline</button>
         <button type="button" role="tab" id="tabClips" data-stage="clips" aria-selected="false" class="hidden">Clips</button>
+        <button type="button" role="tab" id="tabTranscript" data-stage="transcript" aria-selected="false" class="hidden">Transcript</button>
       </div>
       <div class="stage-bar-right">
+        <button type="button" id="btnSafeZones" class="pill-btn" aria-pressed="false" title="Show YouTube Shorts, TikTok, and Reels UI safe zones">Safe Zones</button>
         <span id="stageStatusPill" class="muted num" style="font-size:12px">1080 × 1920 · 30 fps</span>
       </div>
     </div>
@@ -1177,6 +1231,12 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
             <span class="hl">THING</span> NOBODY TELLS
           </div>
           <div class="pf-cta hidden" id="pfCta"></div>
+          <div class="pf-safe-zones hidden" id="pfSafeZones" aria-hidden="true">
+            <div class="sz-band sz-top">Top UI</div>
+            <div class="sz-band sz-right">Actions</div>
+            <div class="sz-band sz-bottom">Title &amp; Channel Bar</div>
+            <div class="sz-box"></div>
+          </div>
         </div>
 
         <div class="stage-specs" id="previewSpecs">
@@ -1229,6 +1289,14 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
               </summary>
               <div id="jobLogs" class="logbox">Waiting for output…</div>
             </details>
+
+            <div id="batchQueuePanel" class="hidden" style="border-top:1px solid var(--sep);padding-top:12px">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+                <b style="font-size:12.5px" id="batchQueueTitle">Batch Queue</b>
+                <button type="button" id="btnCancelBatch" class="destructive" style="min-height:24px;padding:2px 9px;font-size:11.5px">Cancel Queue</button>
+              </div>
+              <div id="batchQueueList" style="display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -1246,6 +1314,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
               <span id="clipTimeRange" class="num">0:00 – 0:00</span>
               <span id="clipPickBadge" class="pick-badge">AI Pick</span>
             </div>
+            <div class="score-pills hidden" id="clipScorePills"></div>
           </div>
 
           <div class="meta-panel">
@@ -1262,7 +1331,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
                 <span>On-Screen Hook</span>
                 <button type="button" data-copy-field="hook" style="min-height:24px;padding:2px 9px;font-size:11.5px">Copy</button>
               </div>
-              <div class="meta-val-hook" id="metaHook">—</div>
+              <input type="text" class="meta-input" id="metaHook" maxlength="100" placeholder="On-screen hook">
             </div>
 
             <div class="meta-row">
@@ -1280,6 +1349,74 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
               </div>
               <input type="text" class="meta-input" id="metaTagsInput" placeholder="tag1, tag2">
               <div class="tag-list" id="metaTags" style="margin-top:6px"></div>
+            </div>
+
+            <div class="reedit-row">
+              <details class="adv" id="reeditDetails">
+                <summary>
+                  <span>Edit Trim, Style &amp; Captions (Re-render Clip)</span>
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>
+                </summary>
+                <div class="adv-body">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+                    <div class="nudge-group">
+                      <span class="subtle" style="font-size:11.5px">Start</span>
+                      <button type="button" id="btnStartMinus">-1s</button>
+                      <input type="number" id="reStart" class="num" step="0.5" min="0">
+                      <button type="button" id="btnStartPlus">+1s</button>
+                    </div>
+                    <div class="nudge-group">
+                      <span class="subtle" style="font-size:11.5px">End</span>
+                      <button type="button" id="btnEndMinus">-1s</button>
+                      <input type="number" id="reEnd" class="num" step="0.5" min="1">
+                      <button type="button" id="btnEndPlus">+1s</button>
+                    </div>
+                  </div>
+                  <div class="grid-3">
+                    <div>
+                      <label class="field-lbl" for="reLayout">Layout</label>
+                      <select id="reLayout">
+                        <option value="fit">Full Video</option>
+                        <option value="stack">Facecam</option>
+                        <option value="center">Center Crop</option>
+                        <option value="zoom">Zoom Focus</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-lbl" for="reStyle">Style</label>
+                      <select id="reStyle">
+                        <option value="hormozi">Bold Impact</option>
+                        <option value="neon">Neon Pill</option>
+                        <option value="fire">Retention Red</option>
+                        <option value="minimal">Clean Editorial</option>
+                        <option value="cinema">Cinema Warm</option>
+                        <option value="boxed">Podcast Box</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-lbl" for="reColor">Color</label>
+                      <select id="reColor">
+                        <option value="auto">Preset</option>
+                        <option value="none">None</option>
+                        <option value="vivid">Vivid</option>
+                        <option value="cinematic">Cinema</option>
+                        <option value="bw">B&amp;W</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label class="field-lbl" for="reCaptions">
+                      <span>Fix Caption Words</span>
+                      <span class="subtle">Preserves word timing</span>
+                    </label>
+                    <textarea class="meta-input" id="reCaptions" rows="2" placeholder="Edit transcript words for this clip"></textarea>
+                  </div>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px">
+                    <span id="reeditMissingNote" class="subtle hidden" style="font-size:11.5px">Source video was cleaned up. Re-download to edit.</span>
+                    <button type="button" class="primary" id="btnRerender" style="margin-left:auto">Re-render Clip</button>
+                  </div>
+                </div>
+              </details>
             </div>
 
             <div class="yt-bar" id="ytUploadBar">
@@ -1325,6 +1462,18 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
           </div>
         </div>
       </div>
+
+      <!-- STAGE 4: SEARCH & CLIP TRANSCRIPT -->
+      <div id="stageTranscript" class="tr-wrap hidden">
+        <div class="tr-toolbar">
+          <input type="text" id="trSearch" placeholder="Search transcript words…" style="flex:1;min-width:180px">
+          <span class="spec-pill num" id="trSelInfo">Click segments to select start &amp; end</span>
+          <input type="text" id="trCustomHook" placeholder="Optional hook" maxlength="80" style="width:180px">
+          <button type="button" class="primary" id="btnMakeCustom" disabled>Create Clip from Selection</button>
+        </div>
+        <div id="trMissingNote" class="banner err hidden">Source video was cleaned up. Re-download to create new clips.</div>
+        <div class="tr-list" id="trList"></div>
+      </div>
     </div>
   </section>
 </main>
@@ -1353,13 +1502,35 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
         </div>
       </div>
 
-      <div class="sheet-group" style="display:flex;align-items:center;justify-content:space-between;gap:12px">
-        <div>
-          <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Local Model Tier</div>
-          <div style="font-size:14px;font-weight:600;margin-top:2px" id="curTier">Standard</div>
-          <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px" id="curTierSpec"></div>
+      <div class="sheet-group">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div>
+            <div style="font-size:12px;font-weight:500;color:var(--ink-2)">Local Model Tier</div>
+            <div style="font-size:14px;font-weight:600;margin-top:2px" id="curTier">Standard</div>
+            <div style="font-size:11.5px;color:var(--ink-3);margin-top:2px" id="curTierSpec"></div>
+          </div>
+          <button type="button" id="btnChangeTier">Change Tier…</button>
         </div>
-        <button type="button" id="btnChangeTier">Change Tier…</button>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
+          <label class="field-lbl" for="selOllamaModel">
+            <span>Local AI Model (Ollama)</span>
+            <button type="button" id="btnRefreshModels" class="ghost" style="min-height:20px;padding:0 6px;font-size:11px">Refresh</button>
+          </label>
+          <select id="selOllamaModel">
+            <option value="">Tier Default</option>
+          </select>
+          <div id="ollamaModelMsg" class="subtle hidden" style="font-size:11.5px;margin-top:5px;color:var(--ink-2)"></div>
+        </div>
+        <label class="toggle-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
+          <span class="toggle-text">
+            <span>Force CPU encoding (libx264)</span>
+            <small>Disable hardware GPU/QuickSync video encoding</small>
+          </span>
+          <span class="switch">
+            <input type="checkbox" id="chkForceCpu">
+            <span class="switch-track"></span>
+          </span>
+        </label>
       </div>
 
       <div class="sheet-group">
@@ -1418,6 +1589,17 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
             <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6l-3.5 3.5"/></svg>
           </summary>
           <div class="adv-body">
+            <div class="guide-box">
+              <b>How to get your Google OAuth Client Secrets (one-time setup):</b>
+              <ol>
+                <li>Open <a href="https://console.cloud.google.com" target="_blank" rel="noopener">Google Cloud Console</a> and create (or select) a project.</li>
+                <li>Go to <b>APIs &amp; Services → Library</b>, search for <b>YouTube Data API v3</b>, and click <b>Enable</b>.</li>
+                <li>Open <b>Google Auth Platform</b> (or <b>OAuth consent screen</b>), choose <b>External</b>, and fill in an app name and your email.</li>
+                <li>Open <b>Audience</b> and add your own Gmail under <b>Test users</b>.</li>
+                <li>Go to <b>Clients / Credentials → Create OAuth client ID</b>, choose <b>Desktop app</b>, download the JSON file, and click <b>Import client_secrets.json…</b> below (or paste Client ID &amp; Secret).</li>
+              </ol>
+              <div class="guide-warn"><b>Important:</b> Skipping step 4 (Test users) causes <code>Error 403: access_denied</code> when signing in. Choose <b>Desktop app</b> so no redirect URI setup is needed.</div>
+            </div>
             <div class="grid-2">
               <div>
                 <label class="field-lbl" for="ytClientId">Client ID</label>
@@ -1478,6 +1660,27 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
     <div class="sheet-ft" id="settingsFooter">
       <span class="subtle num" id="ver" style="font-size:12px">ClipApp</span>
       <button type="button" id="btnBack" class="primary">Done</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= BATCH CONFIRM MODAL ================= -->
+<div id="batchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="batchHeading">
+  <div class="sheet" style="max-width:480px">
+    <div class="sheet-hd">
+      <h2 id="batchHeading">Confirm Batch Queue</h2>
+      <button type="button" id="btnCloseBatch" class="ghost icon-btn" aria-label="Close">
+        <svg width="13" height="13" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>
+      </button>
+    </div>
+    <div class="sheet-body">
+      <div id="batchSummary" style="font-size:13px;font-weight:600"></div>
+      <div class="subtle" style="font-size:11.5px">Videos run one at a time. Failed links are skipped automatically. Auto-upload to YouTube is off by default.</div>
+      <div id="batchPreviewList" style="display:flex;flex-direction:column;gap:5px;max-height:220px;overflow-y:auto"></div>
+    </div>
+    <div class="sheet-ft">
+      <button type="button" id="btnCancelBatchConfirm">Cancel</button>
+      <button type="button" id="btnConfirmBatch" class="primary">Start Queue</button>
     </div>
   </div>
 </div>
@@ -1633,15 +1836,22 @@ async function startSetup() {
 }
 
 /* ---------- Live 9:16 Stage Preview ---------- */
+let activeBatchId = null;
+let pendingBatchPayload = null;
+let pendingBatchItems = [];
+
 function updateSourceChip() {
   const v = $('source').value.trim();
   show('btnClearSource', v.length > 0);
   $('sourceWrap').classList.toggle('has-clear', v.length > 0);
+  const lines = v.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const chip = $('sourceTypeChip');
-  if (!v) chip.textContent = 'Ready for link or file';
-  else if (/youtu\.?be/i.test(v)) chip.textContent = 'YouTube link detected';
-  else if (/kick\.com/i.test(v)) chip.textContent = 'Kick link detected';
-  else if (/^https?:\/\//i.test(v)) chip.textContent = 'Web video link';
+  if (!lines.length) chip.textContent = 'Ready for link or file';
+  else if (lines.length > 1) chip.textContent = `Batch (${lines.length} items) ready`;
+  else if (/([?&]list=|\/playlist\b|\/videos\b)/i.test(lines[0])) chip.textContent = 'Playlist link detected';
+  else if (/youtu\.?be/i.test(lines[0])) chip.textContent = 'YouTube link detected';
+  else if (/kick\.com/i.test(lines[0])) chip.textContent = 'Kick link detected';
+  else if (/^https?:\/\//i.test(lines[0])) chip.textContent = 'Web video link';
   else chip.textContent = 'Local video file';
 }
 
@@ -1692,7 +1902,7 @@ function updatePreview() {
   hook.style.color = st.hookFg;
   hook.textContent = st.upper ? 'NEVER SHIP ON FRIDAY' : 'Never ship on Friday';
 
-  cap.style.top = layout === 'fit' ? '73%' : '78%';
+  cap.style.top = layout === 'fit' ? '68.8%' : '70.8%';
   cap.className = 'pf-captions' + (st.cls ? ' ' + st.cls : '');
 
   show('pfCaptions', subs);
@@ -1773,17 +1983,27 @@ function setWordsPerLine(val) {
   updatePreview();
 }
 
+let trSegs = [];
+let trSelA = null;
+let trSelB = null;
+let trLoadedFor = null;
+
 /* ---------- Stage Tabs ---------- */
 function setStage(name) {
   curStage = name;
   show('stagePreview', name === 'preview');
   show('stagePipeline', name === 'pipeline');
   show('stageClips', name === 'clips');
+  show('stageTranscript', name === 'transcript');
+  show('btnSafeZones', name === 'preview');
   document.querySelectorAll('#stageTabs button').forEach(b => {
     const on = b.dataset.stage === name;
     b.classList.toggle('active', on);
     b.setAttribute('aria-selected', String(on));
   });
+  if (name === 'transcript' && activeJob && trLoadedFor !== activeJob.id) {
+    loadTranscriptView();
+  }
 }
 
 /* ---------- Pipeline & Jobs ---------- */
@@ -1824,6 +2044,7 @@ function renderJobState(j) {
 
   const clipCount = (j.clips || []).length;
   show('tabPipeline', true);
+  show('tabTranscript', !!j.transcript_available);
   if (clipCount > 0 || j.status === 'done') {
     show('tabClips', true);
     $('tabClips').textContent = `Clips (${clipCount})`;
@@ -1847,26 +2068,15 @@ async function refreshJobList() {
   } catch (e) {}
 }
 
-async function startJob() {
-  notify('');
-  const source = $('source').value.trim();
-  if (!source) {
-    $('source').focus();
-    return notify('Paste a video link or choose a local file first.', 'err');
-  }
-  const minLen = +$('min_len').value;
-  const maxLen = +$('max_len').value;
-  if (maxLen <= minLen) return notify('Maximum length must be longer than minimum length.', 'err');
-
-  const body = {
-    source,
+function buildJobOpts() {
+  return {
     layout: $('layout').value,
     style: $('style').value,
     color: $('color').value,
     bg: $('bg').value,
     clips: +$('clips').value,
-    min_len: minLen,
-    max_len: maxLen,
+    min_len: +$('min_len').value,
+    max_len: +$('max_len').value,
     min_score: +$('min_score').value,
     words_per_line: +$('words_per_line').value,
     subs: $('subs').checked,
@@ -1887,10 +2097,72 @@ async function startJob() {
     cta: $('cta').value.trim(),
     trim_silence: $('trim_silence').checked,
   };
+}
 
+function renderBatchQueue(b) {
+  if (!b || !b.jobs || !b.jobs.length) {
+    show('batchQueuePanel', false);
+    return;
+  }
+  show('batchQueuePanel', true);
+  const doneCnt = b.jobs.filter(x => x.status === 'done').length;
+  const errCnt = b.jobs.filter(x => x.status === 'error').length;
+  $('batchQueueTitle').textContent = `Batch Queue (${doneCnt}/${b.total} done${errCnt ? `, ${errCnt} failed` : ''})`;
+  $('batchQueueList').innerHTML = b.jobs.map(x => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 9px;border-radius:var(--radius-sm);border:1px solid var(--sep);background:var(--surface-2);font-size:12px">
+      <div style="min-width:0;flex:1">
+        <span class="num muted">${x.batch_index}/${x.batch_total}</span>
+        <span style="font-weight:500;margin-left:6px">${esc(x.title || x.source)}</span>
+        ${x.error ? `<div style="color:var(--bad);font-size:11px;margin-top:2px">${esc(x.error)}</div>` : ''}
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+        <span class="pick-badge ${x.status === 'done' ? 'ai' : ''}">${esc(x.status)}</span>
+        ${x.status === 'done' && (x.clips || []).length ? `<button type="button" data-batch-open="${x.id}" style="min-height:22px;padding:1px 7px;font-size:11px">Clips</button>` : ''}
+        ${(x.status === 'queued' || x.status === 'running') ? `<button type="button" data-batch-cancel="${x.id}" style="min-height:22px;padding:1px 7px;font-size:11px">Cancel</button>` : ''}
+      </div>
+    </div>`).join('');
+}
+
+async function startJob() {
+  notify('');
+  const raw = $('source').value.trim();
+  const lines = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  if (!lines.length) {
+    $('source').focus();
+    return notify('Paste a video link or choose a local file first.', 'err');
+  }
+  const minLen = +$('min_len').value;
+  const maxLen = +$('max_len').value;
+  if (maxLen <= minLen) return notify('Maximum length must be longer than minimum length.', 'err');
+
+  const opts = buildJobOpts();
+  const isBatch = lines.length > 1 || /([?&]list=|\/playlist\b|\/videos\b)/i.test(lines[0]);
+  if (isBatch) {
+    $('btnStart').disabled = true;
+    try {
+      const prev = await api('/api/jobs/batch/preview', { sources: lines, max_items: 10 });
+      pendingBatchItems = prev.items || [];
+      if (!pendingBatchItems.length) throw new Error('No videos found in that playlist or list.');
+      pendingBatchPayload = { ...opts, sources: pendingBatchItems.map(it => it.source), max_items: 10, auto_expand: false, auto_upload: false };
+      $('batchSummary').textContent = `Queue ${prev.count} video(s)?` + (prev.truncated ? ` (Playlist capped at ${prev.max_items} of ${prev.total_found} videos)` : '');
+      $('batchPreviewList').innerHTML = pendingBatchItems.map((it, i) => `
+        <div style="padding:6px 9px;border-radius:var(--radius-sm);border:1px solid var(--sep);background:var(--surface-2);font-size:12px">
+          <span class="num muted">${i + 1}.</span> ${esc(it.title || it.source)}
+        </div>`).join('');
+      show('batchModal', true);
+    } catch (e) {
+      notify(e.message, 'err');
+    } finally {
+      $('btnStart').disabled = false;
+    }
+    return;
+  }
+
+  activeBatchId = null;
+  show('batchQueuePanel', false);
   $('btnStart').disabled = true;
   try {
-    const j = await api('/api/jobs', body);
+    const j = await api('/api/jobs', { source: lines[0], ...opts });
     await refreshJobList();
     watch(j.id);
   } catch (e) {
@@ -1898,6 +2170,48 @@ async function startJob() {
     notify(e.message, 'err');
   }
 }
+
+$('btnCloseBatch').onclick = () => show('batchModal', false);
+$('btnCancelBatchConfirm').onclick = () => show('batchModal', false);
+$('btnConfirmBatch').onclick = async () => {
+  if (!pendingBatchPayload) return;
+  show('batchModal', false);
+  $('btnStart').disabled = true;
+  try {
+    const b = await api('/api/jobs/batch', pendingBatchPayload);
+    activeBatchId = b.batch_id;
+    renderBatchQueue(b);
+    await refreshJobList();
+    if (b.jobs && b.jobs.length) watch(b.jobs[0].id);
+  } catch (e) {
+    $('btnStart').disabled = false;
+    notify(e.message, 'err');
+  }
+};
+
+$('btnCancelBatch').onclick = async () => {
+  if (!activeBatchId) return;
+  await api(`/api/batches/${activeBatchId}/cancel`, {}).catch(() => {});
+  const b = await api(`/api/batches/${activeBatchId}`).catch(() => null);
+  if (b) renderBatchQueue(b);
+};
+
+$('batchQueueList').addEventListener('click', async e => {
+  const openBtn = e.target.closest('button[data-batch-open]');
+  if (openBtn) {
+    const j = await api('/api/jobs/' + openBtn.dataset.batchOpen).catch(() => null);
+    if (j) { jobId = j.id; activeClipIdx = 0; renderJobState(j); renderClips(j, true); }
+    return;
+  }
+  const canBtn = e.target.closest('button[data-batch-cancel]');
+  if (canBtn) {
+    await api(`/api/jobs/${canBtn.dataset.batchCancel}/cancel`, {}).catch(() => {});
+    if (activeBatchId) {
+      const b = await api(`/api/batches/${activeBatchId}`).catch(() => null);
+      if (b) renderBatchQueue(b);
+    }
+  }
+});
 
 function watch(id) {
   jobId = id;
@@ -1913,6 +2227,25 @@ function watch(id) {
     try {
       const j = await api('/api/jobs/' + id);
       renderJobState(j);
+      if (activeBatchId) {
+        const b = await api('/api/batches/' + activeBatchId).catch(() => null);
+        if (b) {
+          renderBatchQueue(b);
+          const next = b.jobs.find(x => x.status === 'running') || b.jobs.find(x => x.status === 'queued');
+          if (j.status !== 'running' && j.status !== 'queued' && next && next.id !== id) {
+            watch(next.id);
+            return;
+          }
+          if (!next) {
+            clearInterval(timer);
+            $('btnStart').disabled = false;
+            show('btnCancel', false);
+            refreshJobList();
+            if (j.status === 'done' && (j.clips || []).length) renderClips(j, true);
+            return;
+          }
+        }
+      }
       if (j.status === 'done') {
         clearInterval(timer);
         $('btnStart').disabled = false;
@@ -1962,21 +2295,47 @@ function selectClip(idx) {
   });
 
   const vid = $('clipVideo');
-  const nextSrc = '/files/' + encodeURI(c.file);
+  const nextSrc = '/files/' + encodeURI(c.file) + (c._ver ? `?v=${c._ver}` : '');
   if (vid.getAttribute('src') !== nextSrc) vid.setAttribute('src', nextSrc);
 
   const dur = Math.round(c.end - c.start);
   $('clipTimeRange').textContent = `${fmt(c.start)} – ${fmt(c.end)} (${dur}s)`;
   const badge = $('clipPickBadge');
-  badge.textContent = c.source === 'ai' ? 'AI Pick' : 'Auto Pick';
-  badge.classList.toggle('ai', c.source === 'ai');
+  const aiScore = c.ai_score != null ? Number(c.ai_score).toFixed(1) : null;
+  badge.textContent = c.source === 'ai' ? (aiScore ? `AI ${aiScore}/10` : 'AI Pick') : (c.source === 'manual' ? 'Custom' : 'Auto Pick');
+  badge.classList.toggle('ai', c.source === 'ai' || c.source === 'manual');
+
+  const pillsEl = $('clipScorePills');
+  const sc = c.scores;
+  if (sc && typeof sc === 'object' && Object.keys(sc).length) {
+    const labels = [['hook', 'Hook'], ['payoff', 'Payoff'], ['standalone', 'Standalone'], ['emotion', 'Emotion']];
+    pillsEl.innerHTML = labels
+      .filter(([k]) => sc[k] != null)
+      .map(([k, lbl]) => `<span class="score-pill num">${lbl} <b>${sc[k]}</b></span>`)
+      .join('');
+    show('clipScorePills', true);
+  } else {
+    pillsEl.innerHTML = '';
+    show('clipScorePills', false);
+  }
 
   $('metaTitle').value = c.title || '';
   $('titleLen').textContent = `${(c.title || '').length}/100`;
-  $('metaHook').textContent = c.hook || '—';
+  $('metaHook').value = c.hook || '';
   $('metaDesc').value = c.description || '';
   $('metaTagsInput').value = c.tags || '';
   renderClipTags(c.tags || '');
+
+  $('reStart').value = c.start;
+  $('reEnd').value = c.end;
+  $('reLayout').value = c.layout || 'fit';
+  $('reStyle').value = c.style || 'hormozi';
+  $('reColor').value = c.color || 'auto';
+  $('reCaptions').value = c.caption_text || '';
+  const srcOk = !!(activeJob && activeJob.source_available && activeJob.transcript_available);
+  $('btnRerender').disabled = !srcOk;
+  $('btnRerender').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
+  show('reeditMissingNote', !srcOk);
 
   $('chkClipInclude').checked = c.include !== false;
   $('clipPrivacy').value = c.privacy || 'private';
@@ -2009,12 +2368,16 @@ function renderClips(j, switchToStage) {
   if (!clips.length) return;
 
   clips.forEach(c => { if (c.include === undefined) c.include = true; });
-  $('clipStrip').innerHTML = clips.map((c, i) => `
+  $('clipStrip').innerHTML = clips.map((c, i) => {
+    const scTxt = c.ai_score != null ? `${Number(c.ai_score).toFixed(1)}` : '';
+    return `
     <button type="button" role="tab" class="clip-tab ${i === activeClipIdx ? 'active' : ''}" data-idx="${i}" aria-selected="${i === activeClipIdx}">
       <span class="num">Clip ${i + 1}</span>
       <span class="subtle num">${Math.round(c.end - c.start)}s</span>
+      ${scTxt ? `<span class="pick-badge ai num">${scTxt}</span>` : ''}
       ${c.youtube_url ? '<span class="pick-badge ai">YT</span>' : ''}
-    </button>`).join('');
+    </button>`;
+  }).join('');
 
   selectClip(Math.min(activeClipIdx, clips.length - 1));
   $('btnFolder').onclick = () => api('/api/open-folder', { path: j.folder }).catch(e => notify(e.message, 'err'));
@@ -2074,6 +2437,43 @@ function renderMusicList(files) {
   updatePreview();
 }
 
+const STUDIO_DEFAULTS = {
+  layout: 'fit', style: 'hormozi', color: 'auto', bg: 'blur',
+  clips: 3, min_len: 20, max_len: 60, min_score: 6.5,
+  subs: true, words_per_line: 3, bar: true, trim_silence: true,
+  punch_in: false, emph_zoom: false, track: true, sfx: false,
+  keywords: '', music: '', music_vol: 0.12, cta: '',
+  cam: 'br', cam_w: 0.25, cam_h: 0.25, cx: 0.5,
+};
+
+function applyStudioPrefs(raw) {
+  const p = { ...STUDIO_DEFAULTS, ...(raw || {}) };
+  $('clips').value = p.clips;
+  $('min_len').value = p.min_len;
+  $('max_len').value = p.max_len;
+  $('min_score').value = p.min_score;
+  $('subs').checked = !!p.subs;
+  $('bar').checked = !!p.bar;
+  $('trim_silence').checked = !!p.trim_silence;
+  $('punch_in').checked = !!p.punch_in;
+  $('emph_zoom').checked = !!p.emph_zoom;
+  $('track').checked = !!p.track;
+  $('sfx').checked = !!p.sfx;
+  $('keywords').value = p.keywords || '';
+  if ([...$('music').options].some(o => o.value === (p.music || ''))) $('music').value = p.music || '';
+  $('music_vol').value = Math.round((Number(p.music_vol) || 0.12) * 100);
+  $('cta').value = p.cta || '';
+  $('cam_w').value = Math.round((Number(p.cam_w) || 0.25) * 100);
+  $('cam_h').value = Math.round((Number(p.cam_h) || 0.25) * 100);
+  $('cxRange').value = Math.round((p.cx != null ? Number(p.cx) : 0.5) * 100);
+  setBg(p.bg || 'blur');
+  setCam(p.cam || 'br');
+  setWordsPerLine(p.words_per_line || 3);
+  setStyle(p.style || 'hormozi');
+  setColor(p.color || 'auto');
+  setLayout(p.layout || 'fit');
+}
+
 /* ---------- Boot ---------- */
 async function boot() {
   SYS = await api('/api/system');
@@ -2092,13 +2492,12 @@ async function boot() {
   $('cacheInfo').textContent = `${SYS.cache_mb || 0} MB cached`;
   $('chkCacheEnabled').checked = SYS.cache_enabled !== false;
   $('cacheKeepDays').value = SYS.cache_keep_days || 7;
+  $('chkForceCpu').checked = !!SYS.force_cpu_encode;
   $('resetPath').textContent = SYS.app_dir || '%LOCALAPPDATA%\\ClipApp';
   $('ver').textContent = 'ClipApp ' + SYS.version;
   renderMusicList(SYS.music_files || []);
   renderYoutubeStatus(SYS.youtube || {});
-  setStyle($('style').value);
-  setColor($('color').value);
-  setLayout($('layout').value);
+  applyStudioPrefs(SYS.studio_prefs || {});
   updateSourceChip();
   view('home');
 
@@ -2174,6 +2573,14 @@ document.querySelectorAll('#wordsSeg button').forEach(b => b.onclick = () => set
 
 document.querySelectorAll('#stageTabs button').forEach(b => b.onclick = () => setStage(b.dataset.stage));
 
+$('btnSafeZones').onclick = () => {
+  const on = $('pfSafeZones').classList.toggle('hidden') === false;
+  $('btnSafeZones').classList.toggle('active', on);
+  $('btnSafeZones').setAttribute('aria-pressed', String(on));
+  $('btnSafeZones').style.borderColor = on ? 'var(--accent)' : '';
+  $('btnSafeZones').style.color = on ? 'var(--accent)' : '';
+};
+
 $('jobSelect').onchange = async e => {
   const id = e.target.value;
   if (!id) return;
@@ -2203,6 +2610,10 @@ $('metaTitle').addEventListener('input', () => {
   c.title = $('metaTitle').value;
   $('titleLen').textContent = `${c.title.length}/100`;
 });
+$('metaHook').addEventListener('input', () => {
+  const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
+  if (c) c.hook = $('metaHook').value;
+});
 $('metaDesc').addEventListener('input', () => {
   const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
   if (c) c.description = $('metaDesc').value;
@@ -2213,6 +2624,137 @@ $('metaTagsInput').addEventListener('input', () => {
   c.tags = $('metaTagsInput').value;
   renderClipTags(c.tags);
 });
+
+const nudge = (id, delta) => {
+  const el = $(id);
+  el.value = Math.max(0, Math.round((Number(el.value || 0) + delta) * 10) / 10);
+};
+$('btnStartMinus').onclick = () => nudge('reStart', -1);
+$('btnStartPlus').onclick = () => nudge('reStart', 1);
+$('btnEndMinus').onclick = () => nudge('reEnd', -1);
+$('btnEndPlus').onclick = () => nudge('reEnd', 1);
+
+$('btnRerender').onclick = async () => {
+  if (!activeJob || !activeJob.clips) return;
+  const idx = activeClipIdx;
+  const btn = $('btnRerender');
+  const vid = $('clipVideo');
+  btn.disabled = true;
+  btn.textContent = 'Rendering…';
+  try {
+    vid.pause();
+    vid.removeAttribute('src');
+    vid.load();
+    const res = await api(`/api/jobs/${activeJob.id}/clips/${idx}/rerender`, {
+      start: +$('reStart').value,
+      end: +$('reEnd').value,
+      hook: $('metaHook').value,
+      style: $('reStyle').value,
+      layout: $('reLayout').value,
+      color: $('reColor').value,
+      edited_text: $('reCaptions').value,
+    });
+    activeJob = res.job;
+    activeJob.clips[idx]._ver = Date.now();
+    renderClips(activeJob, false);
+    selectClip(idx);
+    notify('Clip re-rendered.', 'ok');
+  } catch (e) {
+    notify(e.message, 'err');
+  } finally {
+    btn.textContent = 'Re-render Clip';
+    const srcOk = !!(activeJob && activeJob.source_available && activeJob.transcript_available);
+    btn.disabled = !srcOk;
+  }
+};
+
+function renderTranscriptList() {
+  const q = $('trSearch').value.trim().toLowerCase();
+  const a = trSelA != null && trSelB != null ? Math.min(trSelA, trSelB) : trSelA;
+  const b = trSelA != null && trSelB != null ? Math.max(trSelA, trSelB) : trSelA;
+  const rows = trSegs
+    .map((s, i) => ({ s, i }))
+    .filter(({ s }) => !q || s.text.toLowerCase().includes(q));
+  $('trList').innerHTML = rows.length
+    ? rows.map(({ s, i }) => {
+        const inRange = a != null && i >= a && i <= (b != null ? b : a);
+        return `<button type="button" class="tr-seg ${inRange ? 'in-range' : ''}" data-ti="${i}">
+          <span class="tr-ts num">${fmt(s.start)} – ${fmt(s.end)}</span>
+          <span>${esc(s.text)}</span>
+        </button>`;
+      }).join('')
+    : '<div class="muted" style="padding:18px;text-align:center">No matching transcript lines.</div>';
+
+  const srcOk = !!(activeJob && activeJob.source_available);
+  show('trMissingNote', !srcOk);
+  if (a != null && trSegs[a]) {
+    const endIdx = b != null && trSegs[b] ? b : a;
+    const t0 = trSegs[a].start;
+    const t1 = trSegs[endIdx].end;
+    $('trSelInfo').textContent = `${fmt(t0)} – ${fmt(t1)} (${Math.round(t1 - t0)}s)`;
+    $('btnMakeCustom').disabled = !srcOk || (t1 - t0 < 3);
+    $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
+  } else {
+    $('trSelInfo').textContent = 'Click segments to select start & end';
+    $('btnMakeCustom').disabled = true;
+    $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
+  }
+}
+
+async function loadTranscriptView() {
+  if (!activeJob) return;
+  try {
+    const data = await api(`/api/jobs/${activeJob.id}/transcript`);
+    trSegs = data.segments || [];
+    trSelA = null;
+    trSelB = null;
+    trLoadedFor = activeJob.id;
+    renderTranscriptList();
+  } catch (e) {
+    $('trList').innerHTML = `<div class="banner err" style="margin:10px">${esc(e.message)}</div>`;
+  }
+}
+
+$('trSearch').addEventListener('input', renderTranscriptList);
+$('trList').addEventListener('click', e => {
+  const row = e.target.closest('.tr-seg');
+  if (!row) return;
+  const idx = +row.dataset.ti;
+  if (trSelA === null || (trSelA !== null && trSelB !== null)) {
+    trSelA = idx;
+    trSelB = null;
+  } else {
+    trSelB = idx;
+  }
+  renderTranscriptList();
+});
+
+$('btnMakeCustom').onclick = async () => {
+  if (!activeJob || trSelA === null) return;
+  const a = Math.min(trSelA, trSelB != null ? trSelB : trSelA);
+  const b = Math.max(trSelA, trSelB != null ? trSelB : trSelA);
+  const start = trSegs[a].start;
+  const end = trSegs[b].end;
+  const btn = $('btnMakeCustom');
+  btn.disabled = true;
+  btn.textContent = 'Rendering…';
+  try {
+    const res = await api(`/api/jobs/${activeJob.id}/clips/custom`, {
+      start,
+      end,
+      hook: $('trCustomHook').value.trim(),
+    });
+    activeJob = res.job;
+    activeClipIdx = res.index;
+    renderClips(activeJob, true);
+    notify('Custom clip created!', 'ok');
+  } catch (e) {
+    notify(e.message, 'err');
+  } finally {
+    btn.textContent = 'Create Clip from Selection';
+    renderTranscriptList();
+  }
+};
 $('chkClipInclude').addEventListener('change', () => {
   const c = activeJob && activeJob.clips && activeJob.clips[activeClipIdx];
   if (c) { c.include = $('chkClipInclude').checked; updateUploadButton(); }
@@ -2296,11 +2838,43 @@ $('btnUploadSelected').onclick = async () => {
   }
 };
 
+async function refreshOllamaModels() {
+  try {
+    const res = await api('/api/ollama/models');
+    const sel = $('selOllamaModel');
+    const saved = (SYS && SYS.ollama_model) || '';
+    const opts = ['<option value="">Tier Default</option>'];
+    (res.models || []).forEach(m => opts.push(`<option value="${esc(m)}">${esc(m)}</option>`));
+    if (saved && !(res.models || []).includes(saved)) {
+      opts.push(`<option value="${esc(saved)}">${esc(saved)} (saved)</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = saved;
+    const msgEl = $('ollamaModelMsg');
+    if (!res.running && res.message) {
+      msgEl.textContent = res.message;
+      show('ollamaModelMsg', true);
+    } else {
+      show('ollamaModelMsg', false);
+    }
+  } catch (e) {}
+}
+
 /* Settings Sheet */
 $('btnSettings').onclick = () => {
   openSettings(true);
   api('/api/music').then(r => renderMusicList(r.files)).catch(() => {});
   api('/api/youtube/status').then(renderYoutubeStatus).catch(() => {});
+  refreshOllamaModels();
+};
+$('btnRefreshModels').onclick = refreshOllamaModels;
+$('selOllamaModel').onchange = async () => {
+  const val = $('selOllamaModel').value;
+  try {
+    await api('/api/settings', { ollama_model: val });
+    if (SYS) SYS.ollama_model = val;
+    notify(val ? `AI model set to ${val}.` : 'Using Tier Default AI model.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
 };
 $('hdrTierBtn').onclick = () => $('btnSettings').click();
 $('btnCloseSettings').onclick = () => openSettings(false);
@@ -2324,11 +2898,22 @@ $('btnSaveCache').onclick = async () => {
   } catch (e) { notify(e.message, 'err'); }
 };
 $('chkCacheEnabled').addEventListener('change', () => $('btnSaveCache').click());
+$('chkForceCpu').addEventListener('change', async () => {
+  try {
+    await api('/api/settings', { force_cpu_encode: $('chkForceCpu').checked });
+    notify($('chkForceCpu').checked ? 'CPU encoding forced (libx264).' : 'Hardware encoding enabled when available.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+});
 
 $('btnClearCache').onclick = async () => {
   try {
     await api('/api/cache/clear', {});
     $('cacheInfo').textContent = '0 MB cached';
+    if (activeJob) {
+      activeJob = await api('/api/jobs/' + activeJob.id).catch(() => activeJob);
+      renderJobState(activeJob);
+      if (curStage === 'transcript') renderTranscriptList();
+    }
     notify('Download and transcript cache cleared.', 'ok');
   } catch (e) { notify(e.message, 'err'); }
 };

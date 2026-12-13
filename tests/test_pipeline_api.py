@@ -180,6 +180,10 @@ def test_full_pipeline_with_ai_tier(sample_video, monkeypatch):
     assert SEEN["glossary"] == "Ollama, Qwen"
     c = job.clips[0]
     assert c["title"] == "The mistake that cost three million" and c["hook"] == "Never ship on Friday" and c["source"] == "ai"
+    assert c["ai_score"] == 8.65
+    assert c["scores"] == {"hook": 9, "payoff": 9, "standalone": 8, "emotion": 8}
+    saved_clips = json.loads((Path(job.folder) / "clips.json").read_text(encoding="utf-8"))
+    assert saved_clips[0]["ai_score"] == 8.65 and saved_clips[0]["scores"]["hook"] == 9
     assert "#startups #lessons #Shorts" in c["description"]
     assert events.index("metadata") < events.index("unload")             # model freed only after the AI work is done
 
@@ -248,3 +252,225 @@ def test_youtube_config_and_scheduled_upload(sample_video, monkeypatch):
     })
     assert up.status_code == 200 and uploaded and uploaded[0][2] == 2.0 and uploaded[0][3] == 4.0
     assert c.post("/api/youtube/disconnect").json()["connected"] is False
+
+
+def test_studio_prefs_persistence_and_reset(sample_video):
+    import app.pipeline as pipeline
+    from app import config
+    from app.server import app
+    from fastapi.testclient import TestClient
+
+    setup_ready("lite")
+    pipeline.transcribe = fake_transcribe
+    c = TestClient(app)
+
+    assert c.get("/api/system").json()["version"] == config.VERSION
+    r = c.post("/api/jobs", json={
+        "source": str(sample_video), "clips": 1, "min_len": 20, "max_len": 40,
+        "layout": "zoom", "style": "boxed", "color": "bw", "punch_in": True,
+    })
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    for _ in range(200):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in ("done", "error"):
+            break
+        time.sleep(0.2)
+
+    prefs = c.get("/api/system").json()["studio_prefs"]
+    assert prefs["layout"] == "zoom" and prefs["style"] == "boxed" and prefs["color"] == "bw" and prefs["punch_in"] is True
+
+    c.post("/api/settings", json={"studio_prefs": {"layout": "fit", "style": "minimal"}})
+    assert c.get("/api/system").json()["studio_prefs"]["style"] == "minimal"
+
+    assert c.post("/api/reset", json={"remove_ollama_models": False}).status_code == 200
+    assert c.get("/api/system").json()["studio_prefs"] == {}
+
+
+def test_rerender_custom_clip_and_retention(sample_video, tmp_path):
+    import os
+    import shutil
+    import app.pipeline as pipeline
+    from app import config
+    from app.server import app, manager
+    from fastapi.testclient import TestClient
+
+    setup_ready("lite")
+    pipeline.transcribe = fake_transcribe
+    c = TestClient(app)
+
+    local_copy = tmp_path / "src_copy.mp4"
+    shutil.copy2(sample_video, local_copy)
+
+    r = c.post("/api/jobs", json={"source": str(local_copy), "clips": 2, "min_len": 20, "max_len": 40})
+    assert r.status_code == 200
+    jid = r.json()["id"]
+    for _ in range(300):
+        j = c.get(f"/api/jobs/{jid}").json()
+        if j["status"] in ("done", "error"):
+            break
+        time.sleep(0.2)
+    assert j["status"] == "done" and len(j["clips"]) == 2
+    assert j["source_available"] is True and j["transcript_available"] is True
+    assert j["clips"][0]["src_path"] == str(local_copy)
+    assert Path(j["transcript_cache_path"]).is_file()
+
+    # Protected transcript cache must not be deleted by cleanup_cache even if stale
+    tr_file = Path(j["transcript_cache_path"])
+    old_t = time.time() - 30 * 86400
+    os.utime(tr_file, (old_t, old_t))
+    config.cleanup_cache(keep_days=1, protect=manager.protected_cache_paths())
+    assert tr_file.is_file()
+
+    clip0_path = Path(j["clips"][0]["path"])
+    clip1_path = Path(j["clips"][1]["path"])
+    clip1_stat_before = (clip1_path.stat().st_mtime_ns, clip1_path.stat().st_size)
+
+    # Re-render clip 0 only
+    re_res = c.post(f"/api/jobs/{jid}/clips/0/rerender", json={
+        "start": j["clips"][0]["start"] + 1.0,
+        "end": j["clips"][0]["end"],
+        "hook": "Edited Hook Title",
+        "style": "minimal",
+        "layout": "zoom",
+        "color": "bw",
+        "edited_text": "Corrected captions words for this clip",
+    })
+    assert re_res.status_code == 200
+    assert re_res.json()["clip"]["hook"] == "Edited Hook Title"
+    assert re_res.json()["clip"]["style"] == "minimal"
+    assert (clip1_path.stat().st_mtime_ns, clip1_path.stat().st_size) == clip1_stat_before
+
+    # Transcript endpoint + custom clip
+    tr_res = c.get(f"/api/jobs/{jid}/transcript")
+    assert tr_res.status_code == 200 and len(tr_res.json()["segments"]) > 0
+    cu_res = c.post(f"/api/jobs/{jid}/clips/custom", json={"start": 15.0, "end": 36.0, "hook": "Custom Hook"})
+    assert cu_res.status_code == 200 and cu_res.json()["index"] == 2
+    j_after = cu_res.json()["job"]
+    assert len(j_after["clips"]) == 3 and j_after["clips"][2]["source"] == "manual"
+    assert Path(j_after["clips"][2]["path"]).parent == clip0_path.parent
+
+    # Missing source fails gracefully with clear message
+    local_copy.unlink()
+    re_missing = c.post(f"/api/jobs/{jid}/clips/0/rerender", json={"start": 2.0, "end": 22.0})
+    cu_missing = c.post(f"/api/jobs/{jid}/clips/custom", json={"start": 10.0, "end": 30.0})
+    assert re_missing.status_code == 409 and "Source video was cleaned up" in re_missing.json()["detail"]
+    assert cu_missing.status_code == 409 and "Source video was cleaned up" in cu_missing.json()["detail"]
+
+
+def test_ollama_model_picker_and_unified_num_ctx(sample_video, monkeypatch):
+    import requests
+    import app.pipeline as pipeline
+    from app import ollama_mgr
+    from app.jobs import Job
+    from app.server import app
+    from fastapi.testclient import TestClient
+
+    setup_ready("standard")
+    pipeline.transcribe = fake_transcribe
+    c = TestClient(app)
+
+    # 1) Offline Ollama returns clear guidance
+    def fail_get(*a, **k):
+        raise requests.ConnectionError("refused")
+
+    monkeypatch.setattr(ollama_mgr.requests, "get", fail_get)
+    monkeypatch.setattr(ollama_mgr, "find_ollama", lambda: "C:\\Ollama\\ollama.exe")
+    off = c.get("/api/ollama/models").json()
+    assert off["running"] is False and "not running" in off["message"].lower()
+
+    # 2) Online Ollama lists models
+    class FakeResp:
+        def raise_for_status(self): pass
+        def json(self): return {"models": [{"name": "llama3.2:latest"}, {"name": "qwen3.5:4b"}]}
+
+    monkeypatch.setattr(ollama_mgr.requests, "get", lambda *a, **k: FakeResp())
+    on = c.get("/api/ollama/models").json()
+    assert on["running"] is True and on["models"] == ["llama3.2:latest", "qwen3.5:4b"]
+
+    # 3) Switching model overrides both picker and metadata calls and uses the same num_ctx
+    assert c.post("/api/settings", json={"ollama_model": "llama3.2:latest"}).status_code == 200
+    seen_calls, unloaded = [], []
+    monkeypatch.setattr(ollama_mgr, "ensure_running", lambda *a, **k: None)
+    monkeypatch.setattr(ollama_mgr, "unload", lambda m: unloaded.append(m))
+
+    def fake_chat(model, system, user, num_ctx, timeout=0, temperature=0.3, **kw):
+        seen_calls.append((model, num_ctx))
+        if "first_line" in user:
+            return {"clips": [{"first_line": 0, "last_line": 4, "hook": 9, "payoff": 8, "standalone": 8, "emotion": 8}]}
+        return {"title": "Model override works", "hook": "Custom model", "description": "Line 1.\nLine 2.",
+                "hashtags": ["ai"], "tags": ["ollama"]}
+
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_chat)
+    job = Job(str(sample_video), {"layout": "fit", "clips": 1, "min_len": 20, "max_len": 40})
+    pipeline.run_job(job)
+    assert job.status == "done"
+    assert len(seen_calls) >= 2
+    assert all(m == "llama3.2:latest" for m, _ in seen_calls)
+    assert len({ctx for _, ctx in seen_calls}) == 1
+    assert unloaded == ["llama3.2:latest"]
+
+
+def test_batch_playlist_preview_error_skip_and_cancel(sample_video, monkeypatch):
+    import subprocess
+    import app.pipeline as pipeline
+    from app import tools
+    from app.server import app
+    from fastapi.testclient import TestClient
+
+    setup_ready("lite")
+    pipeline.transcribe = fake_transcribe
+    c = TestClient(app)
+
+    # 1) Playlist preview caps at max_items=10 via yt-dlp --flat-playlist -J
+    real_run = subprocess.run
+    monkeypatch.setattr(tools, "ensure_ytdlp", lambda: "yt-dlp")
+
+    def fake_run(cmd, *a, **k):
+        if "--flat-playlist" in cmd:
+            entries = [{"id": f"v{i}", "title": f"Video {i}", "webpage_url": f"https://youtu.be/v{i}"} for i in range(10)]
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=json.dumps({"playlist_count": 12, "entries": entries}), stderr=""
+            )
+        return real_run(cmd, *a, **k)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    prev = c.post("/api/jobs/batch/preview", json={"sources": ["https://www.youtube.com/playlist?list=PL123"], "max_items": 10}).json()
+    assert prev["count"] == 10 and prev["total_found"] == 12 and prev["truncated"] is True
+
+    # 2) 3-video batch: valid, deliberately bad link, valid -> bad link fails without stopping video 3
+    res = c.post("/api/jobs/batch", json={
+        "sources": [str(sample_video), "not-a-valid-link", str(sample_video)],
+        "auto_expand": False,
+        "clips": 1,
+        "min_len": 20,
+        "max_len": 40,
+    })
+    assert res.status_code == 200
+    bid = res.json()["batch_id"]
+    for _ in range(300):
+        b = c.get(f"/api/batches/{bid}").json()
+        if all(j["status"] in ("done", "error", "cancelled") for j in b["jobs"]):
+            break
+        time.sleep(0.2)
+    statuses = [j["status"] for j in b["jobs"]]
+    assert statuses == ["done", "error", "done"]
+    assert "link or a video file" in b["jobs"][1]["error"]
+
+    # 3) Cancelling mid-queue cancels remaining queued jobs
+    res2 = c.post("/api/jobs/batch", json={
+        "sources": [str(sample_video), str(sample_video), str(sample_video)],
+        "auto_expand": False,
+        "clips": 1,
+        "min_len": 20,
+        "max_len": 40,
+    })
+    assert res2.status_code == 200
+    bid2 = res2.json()["batch_id"]
+    assert c.post(f"/api/batches/{bid2}/cancel").status_code == 200
+    for _ in range(150):
+        b2 = c.get(f"/api/batches/{bid2}").json()
+        if all(j["status"] in ("done", "error", "cancelled") for j in b2["jobs"]):
+            break
+        time.sleep(0.2)
+    assert any(j["status"] == "cancelled" for j in b2["jobs"])

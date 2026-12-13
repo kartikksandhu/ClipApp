@@ -13,6 +13,7 @@ from pathlib import Path
 
 import requests
 
+from . import config
 from .tools import IS_WIN, Cancelled, popen_kwargs
 
 HOST = os.environ.get("OLLAMA_HOST_URL", "http://127.0.0.1:11434")
@@ -88,6 +89,34 @@ def has_model(tag: str) -> bool:
         return tag in names or f"{tag}:latest" in names
     except Exception:
         return False
+
+
+def list_models() -> dict:
+    """Return locally pulled Ollama models, or a helpful message if Ollama is not running."""
+    try:
+        r = requests.get(f"{HOST}/api/tags", timeout=3)
+        r.raise_for_status()
+        names = sorted({m.get("name", "").strip() for m in r.json().get("models", []) if m.get("name")})
+        return {"running": True, "models": names, "message": ""}
+    except requests.RequestException:
+        if find_ollama():
+            msg = "Ollama is not running. Start Ollama from the Start Menu (or run 'ollama serve') and click Refresh."
+        else:
+            msg = "Ollama is not installed yet. Run Setup with Basic or higher, or install it from ollama.com."
+        return {"running": False, "models": [], "message": msg}
+
+
+def effective_llm(tier, settings: dict | None = None) -> str | None:
+    """Return the user's selected local Ollama model override, or the tier's default model."""
+    s = settings if settings is not None else config.load_settings()
+    custom = str(s.get("ollama_model") or "").strip()
+    return custom or getattr(tier, "llm", None)
+
+
+def effective_num_ctx(tier) -> int:
+    """Single consistent context window size across both picker and metadata calls."""
+    base = int(getattr(tier, "num_ctx", 0) or 4096)
+    return min(max(base, 4096), 8192)
 
 
 def pull(tag: str, progress=lambda f, m: None):

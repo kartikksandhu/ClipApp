@@ -2,6 +2,8 @@
 import os
 import random
 import re
+import subprocess
+import threading
 from pathlib import Path
 
 from . import config, tools
@@ -234,7 +236,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if cta and dur > 6:
         c = cta.replace("{", "").replace("}", "").replace("\\", "").replace("\n", " ").strip()
         lines.append(f"Dialogue: 1,{ts(dur - 2.3)},{ts(dur - 0.15)},Cta,,0,0,0,,"
-                     f"{{\\an5\\pos(540,1700)\\fad(250,250)}}{c}")
+                     f"{{\\an5\\pos(540,1465)\\fad(250,250)}}{c}")
     return head + "\n".join(lines) + "\n"
 
 
@@ -330,27 +332,53 @@ def pick_music(name: str, music_dir: Path | None = None) -> str:
     return str(d / n) if n in files else ""
 
 
+def _yunet_path() -> str | None:
+    p = tools.bundle_dir() / "assets" / "models" / "face_detection_yunet_2023mar.onnx"
+    return str(p) if p.is_file() else None
+
+
 def _cascade_path() -> str | None:
     import cv2
-    cand = Path(getattr(cv2, "data", None).haarcascades or "") / "haarcascade_frontalface_default.xml"
-    if cand.exists():
+    cand = Path(getattr(getattr(cv2, "data", None), "haarcascades", "") or "") / "haarcascade_frontalface_default.xml"
+    if cand.is_file():
         return str(cand)
-    alt = tools.bundle_dir() / "cv2" / "data" / "haarcascade_frontalface_default.xml"
-    return str(alt) if alt.exists() else None
+    for alt in (
+        tools.bundle_dir() / "assets" / "models" / "haarcascade_frontalface_default.xml",
+        tools.bundle_dir() / "cv2" / "data" / "haarcascade_frontalface_default.xml",
+    ):
+        if alt.is_file():
+            return str(alt)
+    return None
+
+
+def _load_face_detector(cv2):
+    """Prefer YuNet (FaceDetectorYN) for profile/glasses/low-light accuracy; fall back to Haar cascade."""
+    yp = _yunet_path()
+    if yp and hasattr(cv2, "FaceDetectorYN"):
+        try:
+            det = cv2.FaceDetectorYN.create(yp, "", (480, 270), 0.5, 0.3, 5)
+            return "yunet", det
+        except Exception:
+            pass
+    cp = _cascade_path()
+    if cp:
+        casc = cv2.CascadeClassifier(cp)
+        if not casc.empty():
+            return "haar", casc
+    return None, None
 
 
 def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
     """ffmpeg crop-x expression that follows the main face (times remapped to the trimmed clip)."""
     try:
         import cv2
-        cp = _cascade_path()
-        if not cp:
+        kind, det = _load_face_detector(cv2)
+        if not det:
             return None
-        casc = cv2.CascadeClassifier(cp)
         cap = cv2.VideoCapture(str(path))
         if not cap.isOpened():
             return None
-        pts, t, step = [], 0.0, max(1.0, dur / 50)
+        pts, t, step = [], 0.0, max(0.5, min(1.0, dur / 50))
         try:
             while t < dur:
                 cap.set(cv2.CAP_PROP_POS_MSEC, (s0 + t) * 1000)
@@ -359,11 +387,21 @@ def face_expr(path: str, s0: float, dur: float, ivs) -> str | None:
                     h, w = fr.shape[:2]
                     if w > 0 and h > 0:
                         th = max(1, int(h * 480 / w))
-                        g = cv2.cvtColor(cv2.resize(fr, (480, th)), cv2.COLOR_BGR2GRAY)
-                        faces = casc.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
-                        if len(faces):
-                            x, _, fw, _ = max(faces, key=lambda r: r[2] * r[3])
-                            pts.append((t, (x + fw / 2) / 480))
+                        resized = cv2.resize(fr, (480, th))
+                        if kind == "yunet":
+                            det.setInputSize((480, th))
+                            _, faces = det.detect(resized)
+                            if faces is not None and len(faces):
+                                best = max(faces, key=lambda r: float(r[2]) * float(r[3]))
+                                if best[2] > 0:
+                                    cx = (float(best[0]) + float(best[2]) / 2.0) / 480.0
+                                    pts.append((t, max(0.0, min(1.0, cx))))
+                        else:
+                            g = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+                            faces = det.detectMultiScale(g, 1.2, 5, minSize=(30, 30))
+                            if len(faces):
+                                x, _, fw, _ = max(faces, key=lambda r: r[2] * r[3])
+                                pts.append((t, max(0.0, min(1.0, (x + fw / 2) / 480.0))))
                 t += step
         finally:
             cap.release()
@@ -425,6 +463,58 @@ def build_layout(o: dict, src="[vc]", trackx=None):
     return f"{src}crop=ih*9/16:ih:{x}:0,scale=1080:1920[s];", 300
 
 
+_ENC_LOCK = threading.Lock()
+_BEST_ENCODER: str | None = None
+
+
+def _video_codec_args(enc: str, tier) -> list[str]:
+    if enc == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", str(tier.crf + 2)]
+    if enc == "h264_qsv":
+        return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", str(tier.crf + 3)]
+    if enc == "h264_amf":
+        return ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", str(tier.crf + 2), "-qp_p", str(tier.crf + 3)]
+    return ["-c:v", "libx264", "-preset", tier.preset, "-crf", str(tier.crf)]
+
+
+def _best_encoder() -> str:
+    """Probe hardware H.264 encoders at 1080x1920 and cache the fastest working one."""
+    global _BEST_ENCODER
+    with _ENC_LOCK:
+        if _BEST_ENCODER is not None:
+            return _BEST_ENCODER
+        ff = tools.find_ffmpeg()
+        try:
+            listed = subprocess.run(
+                [ff, "-hide_banner", "-encoders"],
+                capture_output=True, text=True, timeout=10, errors="replace", **tools.popen_kwargs(),
+            ).stdout or ""
+        except Exception:
+            listed = ""
+        for enc in ("h264_nvenc", "h264_qsv", "h264_amf"):
+            if enc not in listed:
+                continue
+            vargs = {
+                "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "23"],
+                "h264_qsv": ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "23"],
+                "h264_amf": ["-c:v", "h264_amf", "-quality", "balanced", "-qp_i", "23", "-qp_p", "23"],
+            }[enc]
+            try:
+                r = subprocess.run(
+                    [ff, "-hide_banner", "-loglevel", "error", "-y",
+                     "-f", "lavfi", "-i", "color=c=black:s=1080x1920:r=30:d=0.1",
+                     "-frames:v", "2", "-pix_fmt", "yuv420p"] + vargs + ["-f", "null", "-"],
+                    capture_output=True, text=True, timeout=15, errors="replace", **tools.popen_kwargs(),
+                )
+                if r.returncode == 0:
+                    _BEST_ENCODER = enc
+                    return enc
+            except Exception:
+                pass
+        _BEST_ENCODER = "libx264"
+        return _BEST_ENCODER
+
+
 def render_clip(src: str, out: str, start: float, end: float, words: list, hook: str,
                 opts: dict, tier, work: Path, job=None, on_progress=lambda f: None):
     """words: [{word,start,end}] with times relative to the SOURCE video. Returns the output path."""
@@ -459,7 +549,7 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     emph = {k.strip().lower() for k in str(opts.get("keywords", "")).split(",") if k.strip()}
     trackx = face_expr(src, s0, dur, ivs) if (opts.get("track") and opts.get("layout", "fit") == "center") else None
     layout, hook_y = build_layout(opts, trackx=trackx)
-    sub_y = int(opts.get("sub_y") or (1400 if opts.get("layout", "fit") == "fit" else 1500))
+    sub_y = int(opts.get("sub_y") or (1320 if opts.get("layout", "fit") == "fit" else 1360))
 
     switches = []
     punch_in = bool(opts.get("punch_in", False))
@@ -519,13 +609,17 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
         fc += f";[mix]dynaudnorm=f=150:g=15:p=0.9:m=10,afade=t=in:d=0.3,afade=t=out:st={fade_out:.2f}:d=0.3[aout]"
         maps += ["-map", "[aout]"]
 
-    cmd = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
-           "-ss", f"{s0:.2f}", "-t", f"{dur:.2f}", "-i", src] + music_in + ["-filter_complex", fc] + maps + [
-           "-t", f"{dur_out:.2f}", "-r", "30", "-pix_fmt", "yuv420p",
-           "-c:v", "libx264", "-preset", tier.preset, "-crf", str(tier.crf)]
-    if audio:
-        cmd += ["-c:a", "aac", "-b:a", "160k"]
-    cmd += ["-movflags", "+faststart", out]
+    force_cpu = bool(opts.get("force_cpu_encode", False))
+    enc = "libx264" if force_cpu else _best_encoder()
+
+    def build_cmd(codec_name: str) -> list[str]:
+        c = [tools.find_ffmpeg(), "-hide_banner", "-loglevel", "error", "-nostats", "-progress", "pipe:1", "-y",
+             "-ss", f"{s0:.2f}", "-t", f"{dur:.2f}", "-i", src] + music_in + ["-filter_complex", fc] + maps + [
+             "-t", f"{dur_out:.2f}", "-r", "30", "-pix_fmt", "yuv420p"] + _video_codec_args(codec_name, tier)
+        if audio:
+            c += ["-c:a", "aac", "-b:a", "160k"]
+        c += ["-movflags", "+faststart", out]
+        return c
 
     def on_line(line):
         if line.startswith("out_time_ms="):
@@ -535,7 +629,11 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
                 pass
 
     try:
-        rc, tail_lines = tools.run_stream(cmd, on_line, job)
+        rc, tail_lines = tools.run_stream(build_cmd(enc), on_line, job)
+        if (rc != 0 or not os.path.exists(out)) and enc != "libx264" and not (job and job.cancelled):
+            if job is not None:
+                job.log(f"Hardware encoder {enc} failed, falling back to CPU (libx264)...")
+            rc, tail_lines = tools.run_stream(build_cmd("libx264"), on_line, job)
     finally:
         try:
             os.remove(ass)

@@ -15,7 +15,7 @@ hidden += collect_submodules("app")
 hidden += ["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto", "uvicorn.lifespan.on",
            "webview.platforms.edgechromium", "googleapiclient.discovery", "google_auth_oauthlib.flow"]
 datas += [(os.path.join(root, "app", "ui"), os.path.join("app", "ui")),
-          (os.path.join(root, "assets"), "assets"),
+          (os.path.join(root, "assets"), "assets"),  # includes fonts and assets/models/face_detection_yunet_2023mar.onnx
           (os.path.join(root, "tools"), "tools")]
 
 a = Analysis([os.path.join(root, "run_clipapp.py")], pathex=[root], binaries=binaries, datas=datas,

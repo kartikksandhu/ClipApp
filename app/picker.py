@@ -253,18 +253,23 @@ def _call_chat_json(model: str, system: str, user: str, num_ctx: int):
 
 def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", uploader="",
              progress=lambda f, m: None, cancelled=lambda: False, n: int = 3,
-             scenes=(), min_score: float = MIN_SCORE):
+             scenes=(), min_score: float = MIN_SCORE, model_override: str | None = None):
+    model = model_override or ollama_mgr.effective_llm(tier)
+    if not model:
+        return []
     indexed = [{**s, "_idx": idx} for idx, s in enumerate(segs)]
-    overlap = max(30, tier.chunk_seconds // 7)
-    windows = make_windows(indexed, tier.chunk_seconds, overlap)
+    chunk_s = getattr(tier, "chunk_seconds", 0) or 240
+    max_chunks = getattr(tier, "max_llm_chunks", 0) or 6
+    overlap = max(30, chunk_s // 7)
+    windows = make_windows(indexed, chunk_s, overlap)
     # Only spend AI time on the most promising windows (big speed-up on weaker PCs)
     ranked = []
     for idx, w in enumerate(windows):
         best = max((c["score"] for c in heuristic_candidates(w, energy, min_len, max_len)), default=-99)
         ranked.append((best, idx))
-    keep = sorted(idx for _, idx in sorted(ranked, reverse=True)[:tier.max_llm_chunks])
-    per = 3 if tier.key == "basic" else 4
-    ctx = min(max(tier.num_ctx, 4096), 8192)
+    keep = sorted(idx for _, idx in sorted(ranked, reverse=True)[:max_chunks])
+    per = 3 if getattr(tier, "key", "") in ("lite", "basic") else 4
+    ctx = ollama_mgr.effective_num_ctx(tier)
     min_chunks = min(len(keep), max(2, n))
     found = []
     for k, idx in enumerate(keep):
@@ -274,7 +279,7 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
         try:
             with ollama_mgr.cancellable(cancelled):
                 data = _call_chat_json(
-                    tier.llm, SYSTEM,
+                    model, SYSTEM,
                     prompt_a(windows[idx], per, min_len, max_len, focus, video_title, uploader),
                     ctx,
                 )
@@ -312,21 +317,23 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
 
 
 def pick_clips(segs, energy, tier, n, min_len, max_len, focus="", video_title="", uploader="",
-               progress=lambda f, m: None, cancelled=lambda: False, scenes=(), min_score: float = MIN_SCORE):
+               progress=lambda f, m: None, cancelled=lambda: False, scenes=(), min_score: float = MIN_SCORE,
+               model_override: str | None = None):
     """Returns up to n clips sorted by start time. The AI is strict, so it may return fewer than n."""
+    model = model_override or ollama_mgr.effective_llm(tier)
     ai = []
-    if tier.llm:
+    if model:
         try:
             ollama_mgr.ensure_running()
             ai = llm_pick(segs, energy, tier, min_len, max_len, focus, video_title, uploader,
-                          progress, cancelled, n=n, scenes=scenes, min_score=min_score)
+                          progress, cancelled, n=n, scenes=scenes, min_score=min_score, model_override=model)
         except ollama_mgr.Cancelled:
             raise
         except Exception:
             ai = []
     picked = _dedupe(ai, n)
     # safety net: no AI (Lite) or the AI found nothing -> score by speech patterns + loudness
-    need = n - len(picked) if (not tier.llm or not picked) else min(n, 2) - len(picked)
+    need = n - len(picked) if (not model or not picked) else min(n, 2) - len(picked)
     if need > 0:
         picked += _dedupe(heuristic_candidates(segs, energy, min_len, max_len), need, already=picked)
     return sorted(picked, key=lambda c: c["start"])

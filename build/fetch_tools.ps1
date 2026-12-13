@@ -1,5 +1,6 @@
 # Downloads ffmpeg.exe and yt-dlp.exe into ..\tools (run once before building).
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
 $tools = Join-Path $root "tools"
 New-Item -ItemType Directory -Force -Path $tools | Out-Null

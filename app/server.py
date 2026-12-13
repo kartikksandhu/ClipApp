@@ -58,6 +58,9 @@ class SettingsIn(BaseModel):
     output_dir: Optional[str] = None
     cache_enabled: Optional[bool] = None
     cache_keep_days: Optional[int] = Field(None, ge=1, le=90)
+    ollama_model: Optional[str] = Field(None, max_length=120)
+    force_cpu_encode: Optional[bool] = None
+    studio_prefs: Optional[dict] = None
 
 
 class ResetIn(BaseModel):
@@ -82,6 +85,63 @@ class YouTubeUploadIn(BaseModel):
     items: list[UploadClipItem]
     first_publish_in_hours: float = Field(0.0, ge=0.0, le=720.0)
     schedule_gap_hours: float = Field(0.0, ge=0.0, le=168.0)
+
+
+class RerenderIn(BaseModel):
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    hook: Optional[str] = Field(None, max_length=100)
+    style: Optional[str] = None
+    layout: Optional[str] = None
+    color: Optional[str] = None
+    edited_text: Optional[str] = Field(None, max_length=4000)
+    words: Optional[list[dict]] = None
+
+
+class CustomClipIn(BaseModel):
+    start: float = Field(ge=0.0)
+    end: float = Field(gt=0.0)
+    title: str = Field("", max_length=100)
+    hook: str = Field("", max_length=100)
+
+
+class BatchPreviewIn(BaseModel):
+    sources: list[str] = Field(min_length=1, max_length=50)
+    max_items: int = Field(10, ge=1, le=25)
+
+
+class BatchIn(BaseModel):
+    sources: list[str] = Field(min_length=1, max_length=25)
+    max_items: int = Field(10, ge=1, le=25)
+    auto_expand: bool = True
+    auto_upload: bool = False                # RULE 4: default to no upload
+    layout: str = "fit"
+    style: str = "hormozi"
+    color: str = "auto"
+    bg: str = "blur"
+    clips: int = Field(3, ge=1, le=10)
+    min_len: int = Field(20, ge=8, le=90)
+    max_len: int = Field(60, ge=15, le=180)
+    min_score: float = Field(6.5, ge=0.0, le=10.0)
+    subs: bool = True
+    words_per_line: int = Field(3, ge=1, le=6)
+    bar: bool = True
+    trim_silence: bool = True
+    punch_in: bool = False
+    emph_zoom: bool = False
+    track: bool = False
+    sfx: bool = False
+    sfx_vol: float = Field(0.5, ge=0.0, le=1.5)
+    keywords: str = Field("", max_length=400)
+    music: str = Field("", max_length=200)
+    music_vol: float = Field(0.12, ge=0.0, le=1.0)
+    cta: str = Field("", max_length=60)
+    focus: str = Field("", max_length=200)
+    glossary: str = Field("", max_length=400)
+    cam: str = "br"
+    cam_w: float = Field(0.25, ge=0.1, le=0.6)
+    cam_h: float = Field(0.25, ge=0.1, le=0.6)
+    cx: float = Field(0.5, ge=0.0, le=1.0)
 
 
 @app.get("/")
@@ -117,6 +177,9 @@ def system():
         cache_mb=_dir_size_mb(config.CACHE_DIR),
         cache_enabled=bool(s.get("cache_enabled", True)),
         cache_keep_days=int(s.get("cache_keep_days", 7)),
+        ollama_model=str(s.get("ollama_model") or ""),
+        force_cpu_encode=bool(s.get("force_cpu_encode", False)),
+        studio_prefs=s.get("studio_prefs") or {},
         music_dir=str(config.MUSIC_DIR),
         music_files=render.list_music(),
         youtube=youtube.status(),
@@ -140,6 +203,17 @@ def setup_status():
     return setup.STATE.snapshot()
 
 
+STUDIO_PREF_KEYS = {
+    "layout", "style", "color", "bg", "clips", "min_len", "max_len", "min_score",
+    "subs", "words_per_line", "bar", "trim_silence", "punch_in", "emph_zoom",
+    "track", "sfx", "keywords", "music", "music_vol", "cta", "cam", "cam_w", "cam_h", "cx",
+}
+
+
+def _clean_studio_prefs(raw: dict) -> dict:
+    return {k: v for k, v in raw.items() if k in STUDIO_PREF_KEYS and isinstance(v, (str, int, float, bool))}
+
+
 @app.post("/api/settings")
 def save_settings(body: SettingsIn):
     updates = {}
@@ -154,7 +228,18 @@ def save_settings(body: SettingsIn):
         updates["cache_enabled"] = body.cache_enabled
     if body.cache_keep_days is not None:
         updates["cache_keep_days"] = body.cache_keep_days
+    if body.ollama_model is not None:
+        updates["ollama_model"] = body.ollama_model.strip()
+    if body.force_cpu_encode is not None:
+        updates["force_cpu_encode"] = body.force_cpu_encode
+    if body.studio_prefs is not None:
+        updates["studio_prefs"] = _clean_studio_prefs(body.studio_prefs)
     return config.save_settings(updates)
+
+
+@app.get("/api/ollama/models")
+def list_ollama_models():
+    return ollama_mgr.list_models()
 
 
 @app.post("/api/cache/clear")
@@ -210,8 +295,7 @@ def reset_app_data(body: ResetIn):
     return {"ok": True, "removed_ollama": removed_ollama}
 
 
-@app.post("/api/jobs")
-def create_job(body: JobIn):
+def _validate_job_opts(body) -> None:
     s = config.load_settings()
     if not s.get("setup_done"):
         raise HTTPException(409, "Finish the setup first")
@@ -221,10 +305,68 @@ def create_job(body: JobIn):
         raise HTTPException(400, "Invalid option")
     if body.max_len <= body.min_len:
         raise HTTPException(400, "Maximum length must be longer than the minimum")
+
+
+@app.post("/api/jobs")
+def create_job(body: JobIn):
+    _validate_job_opts(body)
     opts = body.model_dump()
     source = opts.pop("source")
+    config.save_settings({"studio_prefs": _clean_studio_prefs(opts)})
     job = manager.submit(source, opts)
     return job.to_dict()
+
+
+@app.post("/api/jobs/batch/preview")
+def preview_batch(body: BatchPreviewIn):
+    s = config.load_settings()
+    if not s.get("setup_done"):
+        raise HTTPException(409, "Finish the setup first")
+    return pipeline.expand_sources(body.sources, body.max_items)
+
+
+@app.post("/api/jobs/batch")
+def create_batch(body: BatchIn):
+    import uuid
+    _validate_job_opts(body)
+    opts = body.model_dump()
+    raw_sources = opts.pop("sources")
+    max_items = opts.pop("max_items")
+    auto_expand = opts.pop("auto_expand")
+    opts.pop("auto_upload", None)
+    if auto_expand:
+        expanded = pipeline.expand_sources(raw_sources, max_items)
+        resolved = [it["source"] for it in expanded["items"]]
+    else:
+        resolved = [str(s).strip().strip('"') for s in raw_sources if str(s).strip()][:max_items]
+    if not resolved:
+        raise HTTPException(400, "No valid video links or files provided.")
+
+    config.save_settings({"studio_prefs": _clean_studio_prefs(opts)})
+    batch_id = uuid.uuid4().hex[:10]
+    total = len(resolved)
+    jobs = [manager.submit(src, dict(opts), batch_id=batch_id, batch_index=idx, batch_total=total).to_dict()
+            for idx, src in enumerate(resolved, 1)]
+    return {"batch_id": batch_id, "total": total, "jobs": jobs}
+
+
+@app.get("/api/batches/{batch_id}")
+def get_batch(batch_id: str):
+    jobs = manager.list_batch(batch_id)
+    if not jobs:
+        raise HTTPException(404, "Unknown batch")
+    return {"batch_id": batch_id, "total": len(jobs), "jobs": [j.to_dict() for j in jobs]}
+
+
+@app.post("/api/batches/{batch_id}/cancel")
+def cancel_batch(batch_id: str):
+    jobs = manager.list_batch(batch_id)
+    if not jobs:
+        raise HTTPException(404, "Unknown batch")
+    for j in jobs:
+        if j.status in ("queued", "running"):
+            j.cancel()
+    return {"ok": True, "batch_id": batch_id}
 
 
 @app.get("/api/jobs")
@@ -247,6 +389,59 @@ def cancel_job(job_id: str):
         raise HTTPException(404, "Unknown job")
     j.cancel()
     return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/clips/{idx}/rerender")
+def rerender_clip_endpoint(job_id: str, idx: int, body: RerenderIn):
+    j = manager.get(job_id)
+    if not j:
+        raise HTTPException(404, "Unknown job")
+    if j.status != "done" or not j.clips:
+        raise HTTPException(409, "Wait until the job finishes rendering clips.")
+    if body.layout and body.layout not in ("fit", "stack", "center", "zoom"):
+        raise HTTPException(400, "Invalid layout")
+    if body.style and body.style not in render.STYLES:
+        raise HTTPException(400, "Invalid style")
+    if body.color and body.color not in ("auto", "none", "vivid", "cinematic", "bw"):
+        raise HTTPException(400, "Invalid color grade")
+    try:
+        clip = pipeline.rerender_clip(
+            j, idx, body.start, body.end,
+            hook=body.hook, style=body.style, layout=body.layout, color=body.color,
+            edited_text=body.edited_text, words_override=body.words,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc))
+    except (IndexError, ValueError) as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "clip": clip, "job": j.to_dict()}
+
+
+@app.get("/api/jobs/{job_id}/transcript")
+def get_job_transcript(job_id: str):
+    j = manager.get(job_id)
+    if not j:
+        raise HTTPException(404, "Unknown job")
+    try:
+        return pipeline.load_job_transcript(j)
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.post("/api/jobs/{job_id}/clips/custom")
+def create_custom_clip_endpoint(job_id: str, body: CustomClipIn):
+    j = manager.get(job_id)
+    if not j:
+        raise HTTPException(404, "Unknown job")
+    if j.status != "done":
+        raise HTTPException(409, "Wait until the job finishes first.")
+    try:
+        new_idx = pipeline.create_custom_clip(j, body.start, body.end, body.title, body.hook)
+    except FileNotFoundError as exc:
+        raise HTTPException(409, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ok": True, "index": new_idx, "job": j.to_dict()}
 
 
 def _open_path(path: str):

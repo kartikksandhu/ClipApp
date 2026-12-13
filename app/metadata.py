@@ -99,14 +99,15 @@ def finalize(r, excerpt: str, source: str = "", uploader: str = "") -> dict:
 
 
 def write(tier, excerpt: str, title: str = "", uploader: str = "", focus: str = "", source: str = "",
-          cancelled=None) -> dict:
+          cancelled=None, model_override: str | None = None) -> dict:
     """AI-written metadata for tiers that have a model; cleaned-up fallback otherwise or on any failure."""
     r = {}
-    if tier.llm:
+    model = model_override or ollama_mgr.effective_llm(tier)
+    if model:
         try:
             with ollama_mgr.cancellable(cancelled):
-                r = ollama_mgr.chat_json(tier.llm, SYSTEM_B, build_prompt(excerpt[:6000], title, uploader, focus),
-                                         2048, temperature=0.6) or {}
+                r = ollama_mgr.chat_json(model, SYSTEM_B, build_prompt(excerpt[:6000], title, uploader, focus),
+                                         ollama_mgr.effective_num_ctx(tier), temperature=0.6) or {}
         except ollama_mgr.Cancelled:
             raise
         except Exception:

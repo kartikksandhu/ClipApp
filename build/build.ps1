@@ -74,5 +74,7 @@ if (-not (Test-Path $iscc)) {
     Write-Host "You can still run dist\ClipApp\ClipApp.exe. To make the installer, install Inno Setup 6 and run this script again."
     exit 0
 }
-Run "Build installer" { & $iscc build\installer.iss }
+$appVer = (& .\.venv\Scripts\python -c "from app.config import VERSION; print(VERSION)" 2>$null).Trim()
+if (-not $appVer) { Write-Host "FAILED: Could not read VERSION from app/config.py." -ForegroundColor Red; exit 1 }
+Run "Build installer ($appVer)" { & $iscc "/DAppVersion=$appVer" build\installer.iss }
 Write-Host "`nDONE. Installer: $root\Output\ClipApp-Setup.exe" -ForegroundColor Green

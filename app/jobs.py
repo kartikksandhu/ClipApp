@@ -1,4 +1,5 @@
 """A tiny one-at-a-time job queue (one job at a time keeps weaker PCs responsive)."""
+from pathlib import Path
 import queue
 import threading
 import time
@@ -21,9 +22,14 @@ class Job:
         self.title = ""
         self.uploader = ""
         self.folder = ""
+        self.src_path = ""
+        self.transcript_cache_path = ""
         self.clips = []
         self.logs = []
         self.error = ""
+        self.batch_id = ""
+        self.batch_index = 0
+        self.batch_total = 0
         self.created = time.time()
         self.started_at = None
         self.finished_at = None
@@ -50,6 +56,8 @@ class Job:
 
     def cancel(self):
         self.cancelled = True
+        if self.status == "queued":
+            self.status, self.message = "cancelled", "Cancelled"
         p = self.proc
         if p is not None:
             tools.kill_process_tree(p)
@@ -57,9 +65,15 @@ class Job:
     def to_dict(self):
         end_t = self.finished_at or (time.time() if self.started_at else self.created)
         elapsed = round(max(0.0, end_t - (self.started_at or self.created)), 1)
+        src_ok = bool(self.src_path and Path(self.src_path).is_file())
+        tr_ok = bool(self.transcript_cache_path and Path(self.transcript_cache_path).is_file())
         return {"id": self.id, "source": self.source, "status": self.status, "stage": self.stage,
                 "progress": self.progress, "message": self.message, "title": self.title,
-                "folder": self.folder, "clips": self.clips, "logs": self.logs[-25:],
+                "folder": self.folder, "src_path": self.src_path,
+                "transcript_cache_path": self.transcript_cache_path,
+                "source_available": src_ok, "transcript_available": tr_ok,
+                "batch_id": self.batch_id, "batch_index": self.batch_index, "batch_total": self.batch_total,
+                "clips": self.clips, "logs": self.logs[-25:],
                 "elapsed": elapsed, "error": self.error}
 
 
@@ -70,11 +84,30 @@ class JobManager:
         self.q = queue.Queue()
         threading.Thread(target=self._worker, daemon=True).start()
 
-    def submit(self, source, opts) -> Job:
+    def protected_cache_paths(self) -> list[str]:
+        out = []
+        for j in list(self.jobs.values()):
+            if j.src_path:
+                out.append(j.src_path)
+            if j.transcript_cache_path:
+                out.append(j.transcript_cache_path)
+        return out
+
+    def submit(self, source, opts, batch_id: str = "", batch_index: int = 0, batch_total: int = 0) -> Job:
         job = Job(source, opts)
+        job.batch_id = batch_id
+        job.batch_index = batch_index
+        job.batch_total = batch_total
+        job.protected_paths = self.protected_cache_paths
         self.jobs[job.id] = job
         self.q.put(job)
         return job
+
+    def list_batch(self, batch_id: str) -> list[Job]:
+        return sorted(
+            (j for j in self.jobs.values() if j.batch_id == batch_id),
+            key=lambda j: j.batch_index,
+        )
 
     def get(self, job_id):
         return self.jobs.get(job_id)
