@@ -15,6 +15,8 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("CLIPAPP_HOME", str(tmp_path / "home"))
     import app.config as config
     importlib.reload(config)
+    config.OUTPUT_DIR = tmp_path / "out"
+    config.DEFAULTS["output_dir"] = str(config.OUTPUT_DIR)
     for m in ("app.models", "app.pipeline", "app.hardware"):
         if m in sys.modules:
             importlib.reload(sys.modules[m])

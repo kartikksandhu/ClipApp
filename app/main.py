@@ -9,7 +9,7 @@ import webbrowser
 
 import uvicorn
 
-from . import config
+from . import config, tools
 
 
 def free_port() -> int:

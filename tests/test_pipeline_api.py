@@ -784,3 +784,8 @@ def test_session_recovery_meta_patch_preview_frame_and_open_logs(monkeypatch, ho
     monkeypatch.setattr(server, "_open_path", lambda p: opened.append(p))
     assert c.post("/api/open-logs").status_code == 200
     assert opened == [str(config.LOG_DIR)]
+
+    # 4) Verify main.tools is imported (no NameError in desktop launch) & test output stays isolated
+    from app import main
+    assert (main.tools.bundle_dir() / "assets" / "logo.ico").is_file()
+    assert str(tmp_path) in config.load_settings()["output_dir"]
