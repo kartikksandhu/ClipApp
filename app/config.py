@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 APP_NAME = "ClipApp"
-VERSION = "0.3.0"
+VERSION = "0.5.0"
 
 
 def _app_dir() -> Path:

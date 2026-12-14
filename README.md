@@ -15,7 +15,7 @@ No accounts, no subscription, no cloud uploads. Your videos never leave your com
   <sub>Sample output: 3-second hook banner, active-word captions, emphasis highlights, top progress bar, and blurred 9:16 fill.</sub>
 </p>
 
-> **Version v0.3.0 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
+> **Version v0.5.0 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
 
 ---
 
