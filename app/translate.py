@@ -13,7 +13,7 @@ _SCHEMA = {
 
 
 def translate_groups(tier, groups_text: list[str], target_lang: str,
-                     cancelled=lambda: False, model_override: str | None = None) -> list[str]:
+                     cancelled=lambda: False, model_override: str | None = None, on_warn=None) -> list[str]:
     """Translate caption group strings into target_lang using the local Ollama model only."""
     if not groups_text or not target_lang or target_lang not in SUPPORTED_LANGUAGES:
         return list(groups_text)
@@ -24,6 +24,7 @@ def translate_groups(tier, groups_text: list[str], target_lang: str,
     num_ctx = ollama_mgr.effective_num_ctx(tier)
     out: list[str] = []
     batch_size = 45
+    warned = False
     for i in range(0, len(groups_text), batch_size):
         batch = groups_text[i:i + batch_size]
         numbered = "\n".join(f"{idx + 1}. {txt}" for idx, txt in enumerate(batch))
@@ -54,7 +55,10 @@ def translate_groups(tier, groups_text: list[str], target_lang: str,
                 translated = [str(x).strip() or orig for x, orig in zip(lines, batch)]
         except ollama_mgr.Cancelled:
             raise
-        except Exception:
+        except Exception as exc:
+            if on_warn and not warned:
+                warned = True
+                on_warn(f"Subtitle translation failed ({exc}); keeping original captions.")
             translated = None
         out.extend(translated if translated is not None else batch)
     return out
@@ -85,7 +89,7 @@ def _split_proportionally(translated: str, counts: list[int]) -> list[str]:
 
 def translate_all_clips_words(words: list[dict], clip_spans: list[tuple[int, float, float]],
                               words_per_line: int, target_lang: str, tier,
-                              cancelled=lambda: False, model_override: str | None = None) -> dict[int, list[dict]]:
+                              cancelled=lambda: False, model_override: str | None = None, on_warn=None) -> dict[int, list[dict]]:
     """Translate full sentences for context across clips, then map back to caption group timings."""
     result: dict[int, list[dict]] = {key: [] for key, _, _ in clip_spans}
     # Build sentence batches: [(key, [(gs, ge, word_count, orig_txt), ...])]
@@ -123,7 +127,8 @@ def translate_all_clips_words(words: list[dict], clip_spans: list[tuple[int, flo
     if not sentences:
         return result
     sent_texts = [" ".join(item[3] for item in grp) for _, grp in sentences]
-    translated_sents = translate_groups(tier, sent_texts, target_lang, cancelled=cancelled, model_override=model_override)
+    translated_sents = translate_groups(tier, sent_texts, target_lang, cancelled=cancelled,
+                                        model_override=model_override, on_warn=on_warn)
     for (key, grp), tr_sent in zip(sentences, translated_sents):
         pieces = _split_proportionally(tr_sent, [item[2] for item in grp])
         for (gs, ge, _, orig_txt), piece in zip(grp, pieces):

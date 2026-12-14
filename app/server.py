@@ -369,6 +369,15 @@ def get_diagnostics(request: Request):
     else:
         lines.append("<no app.log>")
 
+    err_file = config.LOG_DIR / "errors.log"
+    if err_file.is_file():
+        try:
+            err_tail = err_file.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]
+            if err_tail:
+                lines.extend(["", "Recent errors.log (last 25 lines, redacted):"] + err_tail)
+        except Exception:
+            lines.extend(["", "errors.log: <unreadable>"])
+
     return {"text": redact_diagnostics_text("\n".join(lines))}
 
 
@@ -405,8 +414,13 @@ def reset_app_data(body: ResetIn):
             if ollama_mgr.delete_model(tag):
                 removed_ollama.append(tag)
 
-    for folder in (config.WHISPER_DIR, config.MODELS_DIR, config.BIN_DIR, config.WORK_DIR, config.CACHE_DIR):
+    out_dir_keep = str(config.load_settings().get("output_dir") or config.OUTPUT_DIR)
+    for folder in (config.WHISPER_DIR, config.MODELS_DIR, config.CUDA_LIBS_DIR,
+                   config.BIN_DIR, config.WORK_DIR, config.CACHE_DIR):
         shutil.rmtree(folder, ignore_errors=True)
+    pipeline.reset_cuda_flag()
+    manager.jobs.clear()
+    manager._restored_dirs.add(out_dir_keep)
     if config.LOG_DIR.exists():
         for p in config.LOG_DIR.iterdir():
             try:
@@ -577,6 +591,9 @@ def get_job_source(job_id: str):
     j = manager.get(job_id)
     if not j:
         raise HTTPException(404, "Unknown job")
+    info = j.to_dict()
+    if not info.get("full_source_available"):
+        raise HTTPException(409, "Preview unavailable in Fast YouTube mode (full video not downloaded). You can still click Create Clip from Selection.")
     if not j.src_path or not Path(j.src_path).is_file():
         raise HTTPException(404, "Source video is unavailable.")
     return FileResponse(j.src_path)

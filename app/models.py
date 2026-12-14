@@ -6,7 +6,7 @@ from pathlib import Path
 
 import requests
 
-from . import config
+from . import config, tools
 
 REPOS = {
     "tiny": "Systran/faster-whisper-tiny",
@@ -133,49 +133,19 @@ def download_whisper(name: str, progress=lambda frac, msg: None) -> Path:
     return d
 
 
-class WhisperInstallState:
+class WhisperInstallState(tools.InstallTaskState):
     def __init__(self):
-        self._lock = threading.Lock()
-        self.running = False
-        self.done = False
-        self.progress = 0.0
-        self.message = ""
-        self.error = ""
-        self.model = ""
-
-    def snapshot(self) -> dict:
-        with self._lock:
-            return {
-                "running": self.running, "done": self.done,
-                "progress": self.progress, "message": self.message,
-                "error": self.error, "model": self.model,
-            }
+        super().__init__()
+        self.extra = {"model": ""}
 
     def start(self, name: str) -> bool:
         if name not in REPOS:
             raise ValueError(f"Unknown Whisper model: {name}")
-        with self._lock:
-            if self.running:
-                return False
-            self.running, self.done, self.progress, self.error, self.model = True, False, 0.0, "", name
-            self.message = f"Downloading {name}..."
-
-        def worker():
-            try:
-                download_whisper(name, progress=lambda f, m: self._set(f, m))
-                with self._lock:
-                    self.running, self.done, self.progress, self.message = False, True, 1.0, f"{name} ready"
-            except Exception as exc:
-                with self._lock:
-                    self.running, self.error, self.message = False, str(exc) or exc.__class__.__name__, "Download failed"
-
-        threading.Thread(target=worker, daemon=True).start()
-        return True
-
-    def _set(self, f: float, m: str) -> None:
-        with self._lock:
-            self.progress = round(min(max(f, 0.0), 1.0), 4)
-            self.message = m
+        return super().start(
+            lambda prog: (download_whisper(name, progress=prog), f"{name} ready")[1],
+            f"Downloading {name}...",
+            extra={"model": name},
+        )
 
 
 WHISPER_STATE = WhisperInstallState()

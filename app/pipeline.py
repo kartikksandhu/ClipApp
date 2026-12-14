@@ -272,6 +272,7 @@ def _load_whisper(model_dir: Path, hw, job):
     from faster_whisper import WhisperModel
 
     threads = min(max(1, (hw.cpu_cores or 2) - 1), 8)
+    _PERMANENT_CUDA = ("is not found", "cannot be loaded", "no kernel image", "driver", "unsupported")
     if not _cuda_failed:
         cuda_mgr.register_dll_dirs()
         try:
@@ -284,15 +285,30 @@ def _load_whisper(model_dir: Path, hw, job):
                         segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
                         list(segs)
                         job.log(f"Speech model running on GPU (CUDA, {ctype})")
+                        if hasattr(job, "add_flag"):
+                            job.add_flag("GPU CUDA")
                         return m
-                    except Exception:
+                    except Exception as exc:
                         m = None
                         gc.collect()
+                        msg = str(exc).lower()
+                        if any(tok in msg for tok in _PERMANENT_CUDA):
+                            _cuda_failed = True
+                            job.log(f"CUDA unavailable ({type(exc).__name__}); falling back to CPU")
+                            break
+                        job.log(f"GPU Whisper ({ctype}) failed transiently ({type(exc).__name__}); retrying fallback")
+                else:
+                    pass
+            else:
                 _cuda_failed = True
-        except Exception:
-            _cuda_failed = True
+        except Exception as exc:
+            msg = str(exc).lower()
+            if any(tok in msg for tok in _PERMANENT_CUDA):
+                _cuda_failed = True
             gc.collect()
     job.log(f"Speech model running on CPU ({threads} threads)")
+    if hasattr(job, "add_flag"):
+        job.add_flag("CPU Whisper")
     return WhisperModel(str(model_dir), device="cpu", compute_type="int8", cpu_threads=threads)
 
 
@@ -512,6 +528,9 @@ def run_job(job):
                 if fast_subs is not None:
                     segs, words, duration = fast_subs
                     fast_mode = True
+                    job.fast_mode = True
+                    if hasattr(job, "add_flag"):
+                        job.add_flag("Fast YouTube")
                     job.src_path = ""
                     job.set("analyze", 0.56, "Using YouTube captions (skipping full download)")
 
@@ -607,6 +626,7 @@ def run_job(job):
             "duration": duration,
             "energy": energy,
             "scenes": scenes,
+            "fast_mode": fast_mode,
         })
         if cache_on:
             try:
@@ -626,6 +646,15 @@ def run_job(job):
         focus = str(o.get("focus", "")).strip()
         source_url = src_in if re.match(r"^https?://", src_in) else ""
         llm_model = ollama_mgr.effective_llm(tier, settings)
+        _warned_stages: set[str] = set()
+
+        def _warn(stage_label: str, msg: str) -> None:
+            if stage_label not in _warned_stages:
+                _warned_stages.add(stage_label)
+                job.log(msg)
+                if hasattr(job, "add_flag"):
+                    job.add_flag(stage_label)
+
         try:
             job.set("pick", 0.60, "Finding the best moments...")
             n = int(o.get("clips", 3))
@@ -635,7 +664,8 @@ def run_job(job):
                 focus=focus, video_title=job.title, uploader=job.uploader,
                 progress=lambda f, m: job.set("pick", 0.60 + 0.08 * f, m),
                 cancelled=lambda: job.cancelled, scenes=scenes, min_score=min_score,
-                model_override=llm_model)
+                model_override=llm_model,
+                on_warn=lambda m: _warn("AI Picker fallback", m))
             job.check()
             if not picks:
                 raise RuntimeError("Could not find any good moments. Try a longer video or a shorter minimum clip length.")
@@ -646,7 +676,8 @@ def run_job(job):
                 job.set("pick", 0.68 + 0.04 * (k - 1) / len(picks), f"Writing title and description {k} of {len(picks)}...")
                 excerpt = _seg_text(segs[c["i"]:c["j"] + 1]) if "i" in c else ""
                 metas.append(metadata.write(tier, excerpt, job.title, job.uploader, focus, source_url,
-                                            cancelled=lambda: job.cancelled, model_override=llm_model))
+                                            cancelled=lambda: job.cancelled, model_override=llm_model,
+                                            on_warn=lambda m: _warn("Metadata fallback", m)))
 
             translated_words = {}
             if translate_to and translate_to != "English" and o.get("subs", True) and llm_model:
@@ -658,6 +689,7 @@ def run_job(job):
                     [(k, c["start"], c["end"]) for k, c in enumerate(picks, 1)],
                     wpl, translate_to, tier,
                     cancelled=lambda: job.cancelled, model_override=llm_model,
+                    on_warn=lambda m: _warn("Translation fallback", m),
                 )
         finally:
             if llm_model:
@@ -689,8 +721,6 @@ def run_job(job):
                 download_section(job, src_in, sec_start, sec_end, sec_mp4, tier)
                 clip_src = sec_mp4
                 clip_offset = sec_start
-                if not job.src_path:
-                    job.src_path = str(sec_mp4)
                 sec_scenes = scene_changes(job, sec_mp4) if o.get("layout") in ("center", "split2") else []
                 clip_render_opts = {
                     **render_opts,
@@ -766,11 +796,17 @@ def load_job_transcript(job) -> dict:
     if not tr or not tr.is_file():
         raise FileNotFoundError("Transcript is no longer available. Re-run the job to generate it.")
     data = json.loads(tr.read_text(encoding="utf-8"))
+    is_fast = bool(getattr(job, "fast_mode", False) or data.get("fast_mode")
+                   or any(float(c.get("src_offset") or 0.0) > 0 for c in getattr(job, "clips", []) if isinstance(c, dict)))
+    full_src_ok = bool(job.src_path and Path(job.src_path).is_file() and not is_fast)
+    any_src_ok = bool(full_src_ok or (is_fast and getattr(job, "source", "")))
     return {
         "segments": data.get("segments", []),
         "words": data.get("words", []),
         "duration": float(data.get("duration", 0.0)),
-        "source_available": bool(job.src_path and Path(job.src_path).is_file()),
+        "source_available": any_src_ok,
+        "full_source_available": full_src_ok,
+        "fast_mode": is_fast,
         "transcript_available": True,
     }
 
@@ -819,16 +855,32 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
     if idx < 0 or idx >= len(job.clips):
         raise IndexError("Clip index out of range")
     clip = dict(job.clips[idx])
-    src_file = str(clip.get("src_path") or job.src_path or "")
-    src_off = float(clip.get("src_offset") or 0.0)
-    if not src_file or not Path(src_file).is_file():
-        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
     tr = load_job_transcript(job)
     if end - start < 2.0:
         raise ValueError("Clip must be at least 2 seconds long.")
 
+    src_file = str(clip.get("src_path") or job.src_path or "")
+    src_off = float(clip.get("src_offset") or 0.0)
+    is_fast = bool(tr.get("fast_mode") or src_off > 0.0)
+    has_url = bool(re.match(r"^https?://", str(getattr(job, "source", "") or "")))
+
+    need_sec = False
+    if src_file and Path(src_file).is_file():
+        if src_off > 0.0:
+            cur_dur = media_duration(Path(src_file))
+            if float(start) < src_off - 0.05 or (cur_dur > 0 and float(end) > src_off + cur_dur + 0.05):
+                need_sec = True
+    elif is_fast and has_url:
+        need_sec = True
+    else:
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+
+    if need_sec and not has_url:
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+
     settings = config.load_settings()
     tier = hardware.TIERS.get(settings.get("tier") or "") or hardware.TIERS["lite"]
+    cache_on = bool(settings.get("cache_enabled", True))
     new_hook = clip["hook"] if hook is None else hook.strip()
     new_style = style or clip.get("style") or job.opts.get("style", "hormozi")
     new_layout = layout or clip.get("layout") or job.opts.get("layout", "fit")
@@ -836,35 +888,63 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
     new_translate = str(clip.get("translate_to") or job.opts.get("translate_to") or ""
                         if translate_to is None else translate_to).strip()
 
-    words = tr["words"]
-    if words_override is not None:
-        render_words = words_override
-    elif edited_text is not None:
-        render_words = _merge_edited_words(words, start, end, edited_text)
-    elif new_translate and new_translate != "English":
-        llm_model = ollama_mgr.effective_llm(tier, settings)
-        if llm_model:
-            wpl = int(job.opts.get("words_per_line", 3))
-            render_words = translate.translate_clip_words(
-                words, start, end, wpl, new_translate, tier, model_override=llm_model,
-            )
-            ollama_mgr.unload(llm_model)
-        else:
-            render_words = words
-    else:
-        render_words = words
-
-    if src_off > 0.0:
-        render_words = [
-            {**w, "start": max(0.0, w["start"] - src_off), "end": max(0.05, w["end"] - src_off)}
-            for w in render_words
-        ]
-
     work = config.WORK_DIR / f"re_{job.id}_{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True, exist_ok=True)
     target = Path(clip["path"])
     tmp_out = work / target.name
+    words = tr["words"]
+    words_already_offset = False
     try:
+        if need_sec:
+            sec_s = max(float(start) - 3.0, 0.0)
+            sec_e = float(end) + 3.0
+            dl_target = (config.CACHE_DIR / f"sec_{job.id}_{idx + 1}.mp4") if cache_on else (work / f"sec_{job.id}_{idx + 1}.mp4")
+            dl_target.parent.mkdir(parents=True, exist_ok=True)
+            dl_tmp = work / f"sec_dl_{uuid.uuid4().hex[:6]}.mp4"
+            download_section(job, job.source, sec_s, sec_e, dl_tmp, tier)
+            if dl_tmp != dl_target:
+                shutil.move(str(dl_tmp), str(dl_target))
+            src_file = str(dl_target)
+            src_off = sec_s
+            clip["src_path"] = src_file if cache_on else ""
+            clip["src_offset"] = round(src_off, 3)
+
+        if words_override is not None:
+            render_words = words_override
+        elif edited_text is not None:
+            render_words = _merge_edited_words(words, start, end, edited_text)
+        elif new_translate and new_translate != "English":
+            llm_model = ollama_mgr.effective_llm(tier, settings)
+            if llm_model:
+                wpl = int(job.opts.get("words_per_line", 3))
+                render_words = translate.translate_clip_words(
+                    words, start, end, wpl, new_translate, tier, model_override=llm_model,
+                )
+                ollama_mgr.unload(llm_model)
+            else:
+                render_words = words
+        elif need_sec and job.opts.get("subs", True):
+            render_words = words
+            try:
+                hw = hardware.detect()
+                wname = models.effective_whisper(tier, settings)
+                _, sec_words, _ = transcribe(job, Path(src_file), tier, hw, str(job.opts.get("glossary", "")), model_name=wname)
+                if sec_words:
+                    render_words = sec_words
+                    words_already_offset = True
+            except Cancelled:
+                raise
+            except Exception:
+                pass
+        else:
+            render_words = words
+
+        if src_off > 0.0 and not words_already_offset:
+            render_words = [
+                {**w, "start": max(0.0, w["start"] - src_off), "end": max(0.05, w["end"] - src_off)}
+                for w in render_words
+            ]
+
         r_start = max(0.0, float(start) - src_off)
         r_end = max(r_start + 2.0, float(end) - src_off)
         render_opts = {
@@ -879,6 +959,9 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
         }
         render.render_clip(src_file, str(tmp_out), r_start, r_end, render_words, new_hook, render_opts, tier, work)
         os.replace(str(tmp_out), str(target))
+        tmp_srt = tmp_out.with_suffix(".srt")
+        if tmp_srt.is_file():
+            os.replace(str(tmp_srt), str(target.with_suffix(".srt")))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -924,26 +1007,38 @@ def update_clip_metadata(job, idx: int, title: str | None = None, hook: str | No
 
 
 def create_custom_clip(job, start: float, end: float, title: str = "", hook: str = "") -> int:
-    """Create and render a manual clip from [start, end] using the job's cached source and transcript."""
-    if not job.src_path or not Path(job.src_path).is_file():
-        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+    """Create and render a manual clip from [start, end] using cached full source or Fast YouTube section download."""
     tr = load_job_transcript(job)
     if end - start < 3.0 or end - start > 180.0:
         raise ValueError("Custom clip length must be between 3 and 180 seconds.")
 
+    is_fast = bool(tr.get("fast_mode") or any(float(c.get("src_offset") or 0.0) > 0 for c in getattr(job, "clips", []) if isinstance(c, dict)))
+    full_src = str(job.src_path or "")
+    has_full = bool(full_src and Path(full_src).is_file() and not is_fast)
+    has_url = bool(re.match(r"^https?://", str(getattr(job, "source", "") or "")))
+    if not has_full and not (is_fast and has_url):
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+
     settings = config.load_settings()
     tier = hardware.TIERS.get(settings.get("tier") or "") or hardware.TIERS["lite"]
+    cache_on = bool(settings.get("cache_enabled", True))
     segs, words = tr["segments"], tr["words"]
     chosen = [s for s in segs if s["end"] >= start and s["start"] <= end]
     excerpt = _seg_text(chosen) or f"Clip from {start:.0f}s to {end:.0f}s"
 
-    source_url = job.source if re.match(r"^https?://", job.source) else ""
+    source_url = job.source if has_url else ""
+    translate_to = str(job.opts.get("translate_to") or "").strip()
     llm_model = ollama_mgr.effective_llm(tier, settings)
+    render_words = words
+    words_already_offset = False
     try:
         if llm_model:
             ollama_mgr.ensure_running()
         meta = metadata.write(tier, excerpt, job.title, job.uploader, str(job.opts.get("focus", "")),
                               source_url, model_override=llm_model)
+        if translate_to and translate_to != "English" and job.opts.get("subs", True) and llm_model:
+            wpl = int(job.opts.get("words_per_line", 3))
+            render_words = translate.translate_clip_words(words, start, end, wpl, translate_to, tier, model_override=llm_model)
     finally:
         if llm_model:
             ollama_mgr.unload(llm_model)
@@ -964,19 +1059,56 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
 
     work = config.WORK_DIR / f"custom_{job.id}_{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True, exist_ok=True)
+    src_file = full_src if has_full else ""
+    src_offset = 0.0
     try:
+        if has_full:
+            clip_scenes = tr.get("scenes", [])
+        else:
+            sec_s = max(float(start) - 3.0, 0.0)
+            sec_e = float(end) + 3.0
+            sec_dir = config.CACHE_DIR if cache_on else work
+            sec_dir.mkdir(parents=True, exist_ok=True)
+            sec_mp4 = sec_dir / f"sec_{job.id}_c{idx}.mp4"
+            download_section(job, job.source, sec_s, sec_e, sec_mp4, tier)
+            src_file = str(sec_mp4)
+            src_offset = sec_s
+            clip_scenes = scene_changes(job, sec_mp4) if job.opts.get("layout") in ("center", "split2") else []
+            if not (translate_to and translate_to != "English") and job.opts.get("subs", True):
+                try:
+                    hw = hardware.detect()
+                    wname = models.effective_whisper(tier, settings)
+                    _, sec_words, _ = transcribe(job, sec_mp4, tier, hw, str(job.opts.get("glossary", "")), model_name=wname)
+                    if sec_words:
+                        render_words = sec_words
+                        words_already_offset = True
+                except Cancelled:
+                    raise
+                except Exception:
+                    pass
+
+        if src_offset > 0.0 and not words_already_offset:
+            render_words = [
+                {**w, "start": max(0.0, w["start"] - src_offset), "end": max(0.05, w["end"] - src_offset)}
+                for w in render_words
+            ]
+
+        r_start = max(0.0, float(start) - src_offset)
+        r_end = max(r_start + 2.0, float(end) - src_offset)
         render_opts = {
             **job.opts,
-            "has_audio": render.has_audio(job.src_path),
+            "scenes": clip_scenes,
+            "has_audio": render.has_audio(src_file),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
         }
-        render.render_clip(job.src_path, str(out), start, end, words, meta["hook"], render_opts, tier, work)
+        render.render_clip(src_file, str(out), r_start, r_end, render_words, meta["hook"], render_opts, tier, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    s0 = max(start - render.LEAD_IN, 0.0)
-    e0 = end + render.TAIL
-    clip_words = [w for w in words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+    s0 = max(r_start - render.LEAD_IN, 0.0)
+    e0 = r_end + render.TAIL
+    clip_words = [w for w in render_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
+    stored_src = str(src_file) if (has_full or cache_on) else ""
     clip_item = {
         "file": out.relative_to(out_root).as_posix(),
         "path": str(out),
@@ -991,8 +1123,10 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
         "layout": job.opts.get("layout", "fit"),
         "style": job.opts.get("style", "hormozi"),
         "color": job.opts.get("color", "auto"),
+        "translate_to": translate_to,
         "caption_text": " ".join(w["word"].strip() for w in clip_words if w["word"].strip()),
-        "src_path": job.src_path,
+        "src_path": stored_src,
+        "src_offset": round(src_offset, 3),
         "transcript_cache_path": job.transcript_cache_path,
     }
     job.clips.append(clip_item)

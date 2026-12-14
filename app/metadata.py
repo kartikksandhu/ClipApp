@@ -144,7 +144,7 @@ def finalize(r, excerpt: str, source: str = "", uploader: str = "") -> dict:
 
 
 def write(tier, excerpt: str, title: str = "", uploader: str = "", focus: str = "", source: str = "",
-          cancelled=None, model_override: str | None = None) -> dict:
+          cancelled=None, model_override: str | None = None, on_warn=None) -> dict:
     """AI-written metadata for tiers that have a model; cleaned-up fallback otherwise or on any failure."""
     r = {}
     model = model_override or ollama_mgr.effective_llm(tier)
@@ -155,6 +155,8 @@ def write(tier, excerpt: str, title: str = "", uploader: str = "", focus: str = 
                                          ollama_mgr.effective_num_ctx(tier), temperature=0.4, format_schema=_SCHEMA) or {}
         except ollama_mgr.Cancelled:
             raise
-        except Exception:
+        except Exception as exc:
+            if on_warn:
+                on_warn(f"AI metadata/hook generation failed ({exc}); using transcript fallback.")
             r = {}
     return finalize(r, excerpt, source, uploader)

@@ -26,6 +26,8 @@ class Job:
         self.folder = ""
         self.src_path = ""
         self.transcript_cache_path = ""
+        self.fast_mode = False
+        self.runtime_flags: list[str] = []
         self.clips = []
         self.logs = []
         self.error = ""
@@ -52,6 +54,10 @@ class Job:
             if len(self.logs) > 80:
                 self.logs = self.logs[-80:]
 
+    def add_flag(self, flag: str) -> None:
+        if flag and flag not in self.runtime_flags:
+            self.runtime_flags.append(flag)
+
     def check(self):
         if self.cancelled:
             raise Cancelled()
@@ -69,11 +75,15 @@ class Job:
         elapsed = round(max(0.0, end_t - (self.started_at or self.created)), 1)
         src_ok = bool(self.src_path and Path(self.src_path).is_file())
         tr_ok = bool(self.transcript_cache_path and Path(self.transcript_cache_path).is_file())
+        has_sec = self.fast_mode or any(float(c.get("src_offset") or 0.0) > 0 for c in self.clips if isinstance(c, dict))
+        full_src_ok = bool(src_ok and not has_sec)
+        any_src_ok = bool(src_ok or (has_sec and self.source))
         return {"id": self.id, "source": self.source, "status": self.status, "stage": self.stage,
                 "progress": self.progress, "message": self.message, "title": self.title,
                 "folder": self.folder, "src_path": self.src_path,
                 "transcript_cache_path": self.transcript_cache_path,
-                "source_available": src_ok, "transcript_available": tr_ok,
+                "source_available": any_src_ok, "full_source_available": full_src_ok, "transcript_available": tr_ok,
+                "runtime_flags": list(self.runtime_flags),
                 "batch_id": self.batch_id, "batch_index": self.batch_index, "batch_total": self.batch_total,
                 "clips": self.clips, "logs": self.logs[-25:],
                 "elapsed": elapsed, "error": self.error}
@@ -137,6 +147,7 @@ class JobManager:
             job.folder = str(d)
             job.src_path = src_path
             job.transcript_cache_path = tr_path
+            job.fast_mode = any(float(c.get("src_offset") or 0.0) > 0 for c in clips if isinstance(c, dict))
             job.clips = clips
             job.created = mtime
             job.started_at = mtime
@@ -153,6 +164,9 @@ class JobManager:
                 out.append(j.src_path)
             if j.transcript_cache_path:
                 out.append(j.transcript_cache_path)
+            for c in (j.clips or ()):
+                if isinstance(c, dict) and c.get("src_path"):
+                    out.append(c["src_path"])
         return out
 
     def submit(self, source, opts, batch_id: str = "", batch_index: int = 0, batch_total: int = 0) -> Job:

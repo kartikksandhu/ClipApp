@@ -72,7 +72,7 @@ You can switch tiers anytime in **Settings**. For **Basic** and above, ClipApp u
 
 ### 2. Review, Re-edit & Upload Clips
 
-Press **Make Clips** (`Ctrl+Enter` / `Cmd+Enter`) to run the 5-stage pipeline (**Download → Transcribe → Analyze → Pick → Render**). Completed clip folders are saved in `Videos\ClipApp\<video title>\` alongside `clips.json` and `upload_info.txt`, and are automatically restored in ClipApp if you close and reopen the app.
+Press **Make Clips** (`Ctrl+Enter` / `Cmd+Enter`) to run the 5-stage pipeline (**Download → Transcribe → Analyze → Pick → Render**). Completed clip folders are saved in `Videos\ClipApp\<video title>\` with each rendered `.mp4`, a matching `.srt` subtitle sidecar (when subtitles are enabled), `clips.json`, and `upload_info.txt`, and are automatically restored in ClipApp if you close and reopen the app.
 
 <p align="center">
   <img src="docs/clips.png" alt="Clips Inspector with AI scores and YouTube metadata" width="800"><br>

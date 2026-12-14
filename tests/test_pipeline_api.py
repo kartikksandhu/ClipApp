@@ -896,8 +896,8 @@ def test_fast_youtube_custom_whisper_cuda_and_sentence_translation(monkeypatch, 
 
     monkeypatch.setattr(pipeline, "download_section", fake_dl_section)
     monkeypatch.setattr(pipeline, "transcribe", lambda job, src, tier, hw, g="", **kw: (
-        [{"start": 2.0, "end": 20.0, "text": "Aligned words."}],
-        [{"word": "Aligned", "start": 2.0, "end": 2.6}, {"word": "words.", "start": 2.6, "end": 3.2}],
+        [{"start": 3.5, "end": 20.0, "text": "Aligned words."}],
+        [{"word": "Aligned", "start": 3.5, "end": 4.0}, {"word": "words.", "start": 4.0, "end": 4.6}],
         25.0,
     ))
     j_fast = Job("https://www.youtube.com/watch?v=fast123", {"clips": 1, "min_len": 15, "max_len": 40, "subs": True})
@@ -905,3 +905,200 @@ def test_fast_youtube_custom_whisper_cuda_and_sentence_translation(monkeypatch, 
     pipeline.run_job(j_fast)
     assert j_fast.status == "done" and len(j_fast.clips) == 1
     assert j_fast.clips[0]["src_offset"] == 2.0 and Path(j_fast.clips[0]["path"]).exists()
+    assert Path(j_fast.clips[0]["path"]).with_suffix(".srt").is_file()
+    assert "Fast YouTube" in j_fast.runtime_flags
+
+
+def test_srt_sync_on_trim_silence(sample_video, tmp_path):
+    from app import hardware, render
+
+    out = tmp_path / "trimmed.mp4"
+    # Words span [0.5, 17.5] with a 3.0s silence gap between 1.5s and 4.5s
+    words = [
+        {"word": "Before", "start": 0.5, "end": 1.0},
+        {"word": "gap.", "start": 1.0, "end": 1.5},
+        {"word": "After", "start": 4.5, "end": 6.0},
+        {"word": "silence", "start": 6.0, "end": 9.0},
+        {"word": "trim", "start": 9.0, "end": 12.0},
+        {"word": "keeps", "start": 12.0, "end": 14.5},
+        {"word": "sync.", "start": 14.5, "end": 17.5},
+    ]
+    opts = {
+        "style": "hormozi",
+        "layout": "fit",
+        "color": "auto",
+        "subs": True,
+        "bar": False,
+        "trim_silence": True,
+        "max_gap": 0.6,
+        "words_per_line": 2,
+        "has_audio": True,
+        "force_cpu_encode": True,
+    }
+    render.render_clip(str(sample_video), str(out), 0.5, 18.0, words, "", opts, hardware.TIERS["lite"], tmp_path)
+    srt = out.with_suffix(".srt")
+    assert srt.is_file()
+    txt = srt.read_text(encoding="utf-8")
+    assert "Before gap." in txt and "After silence" in txt
+    # Post-trim: 3.0s gap trimmed down; "After silence" starts well before 00:00:03
+    after_block = [blk for blk in txt.strip().split("\n\n") if "After silence" in blk][0]
+    start_ts = after_block.splitlines()[1].split(" --> ")[0]
+    assert start_ts < "00:00:03,000"
+
+
+def test_fast_youtube_custom_rerender_cache_reset_diag_and_cuda_retry(monkeypatch, home, sample_video, tmp_path):
+    import shutil
+    import sys
+    import types
+    from fastapi.testclient import TestClient
+    from app import config, cuda_mgr, hardware, jobs, metadata, models, ollama_mgr, picker, pipeline, server
+    from app.jobs import Job
+
+    setup_ready("lite")
+    c = TestClient(server.app)
+
+    # 1) Fast YouTube job: custom clip creation, expanded rerender, protected cache paths, 409 on /source
+    dl_calls = []
+
+    def fake_dl_sec(job, url, start, end, out_path, tier):
+        dl_calls.append((round(start, 2), round(end, 2), Path(out_path).name))
+        shutil.copy2(sample_video, out_path)
+        return out_path
+
+    tr_file = config.CACHE_DIR / "fast_tr.json"
+    tr_file.parent.mkdir(parents=True, exist_ok=True)
+    tr_file.write_text(json.dumps({
+        "segments": [
+            {"start": 10.0, "end": 18.0, "text": "Segment one text."},
+            {"start": 20.0, "end": 28.0, "text": "Segment two text."},
+        ],
+        "words": [
+            {"word": "Segment", "start": 10.0, "end": 11.0},
+            {"word": "one.", "start": 11.0, "end": 12.0},
+            {"word": "Segment", "start": 20.0, "end": 21.0},
+            {"word": "two.", "start": 21.0, "end": 22.0},
+        ],
+        "duration": 35.0,
+        "fast_mode": True,
+    }), encoding="utf-8")
+
+    out_dir = Path(config.load_settings()["output_dir"]) / "FastJob"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    clip1_mp4 = out_dir / "01_clip.mp4"
+    sec1_mp4 = config.CACHE_DIR / "sec_fastj_1.mp4"
+    shutil.copy2(sample_video, clip1_mp4)
+    shutil.copy2(sample_video, sec1_mp4)
+
+    jf = Job("https://www.youtube.com/watch?v=abc123", {"clips": 1, "subs": True, "layout": "fit"})
+    jf.id = "fastj"
+    jf.title = "FastJob"
+    jf.status = "done"
+    jf.fast_mode = True
+    jf.folder = str(out_dir)
+    jf.transcript_cache_path = str(tr_file)
+    jf.add_flag("Fast YouTube")
+    jf.clips = [{
+        "file": "FastJob/01_clip.mp4",
+        "path": str(clip1_mp4),
+        "title": "Clip 1",
+        "hook": "Hook 1",
+        "description": "Desc",
+        "tags": "a",
+        "start": 10.0,
+        "end": 18.0,
+        "layout": "fit",
+        "style": "hormozi",
+        "color": "auto",
+        "src_path": str(sec1_mp4),
+        "src_offset": 7.0,
+        "transcript_cache_path": str(tr_file),
+    }]
+    server.manager.jobs[jf.id] = jf
+
+    # Protected cache paths must include clip's sec1_mp4 even though jf.src_path == ""
+    prot = {Path(p).resolve() for p in server.manager.protected_cache_paths()}
+    assert sec1_mp4.resolve() in prot and tr_file.resolve() in prot
+
+    # Job API exposes source_available=True (section/re-edit works) & full_source_available=False (/source returns 409)
+    jinfo = c.get(f"/api/jobs/{jf.id}").json()
+    assert jinfo["source_available"] is True and jinfo["full_source_available"] is False
+    assert "Fast YouTube" in jinfo["runtime_flags"]
+    r_src = c.get(f"/api/jobs/{jf.id}/source")
+    assert r_src.status_code == 409
+
+    # Expanded rerender outside [7.0, 7.0 + ~12s] triggers section re-download
+    monkeypatch.setattr(pipeline, "download_section", fake_dl_sec)
+    monkeypatch.setattr(pipeline, "transcribe", lambda *a, **kw: ([], [], 0.0))
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda *a, **kw: None)
+    r_re = c.post(f"/api/jobs/{jf.id}/clips/0/rerender", json={"start": 2.0, "end": 16.0})
+    assert r_re.status_code == 200
+    assert any(s == 0.0 and e == 19.0 for s, e, _ in dl_calls)
+    assert jf.clips[0]["src_offset"] == 0.0
+    assert clip1_mp4.with_suffix(".srt").is_file()
+
+    # Custom clip from transcript works in Fast YouTube mode
+    r_cust = c.post(f"/api/jobs/{jf.id}/clips/custom", json={"start": 20.0, "end": 28.0, "title": "Manual Cut"})
+    assert r_cust.status_code == 200 and r_cust.json()["index"] == 1
+    assert len(jf.clips) == 2 and jf.clips[1]["src_offset"] == 17.0
+    assert Path(jf.clips[1]["path"]).with_suffix(".srt").is_file()
+
+    # 2) Diagnostics includes redacted errors.log tail (e.g. C:\Users\Alice and URL query)
+    config.LOG_DIR.mkdir(parents=True, exist_ok=True)
+    (config.LOG_DIR / "errors.log").write_text("line1 C:\\Users\\Alice\\secret https://youtu.be/abc?token=xyz\n", encoding="utf-8")
+    diag = c.get("/api/diagnostics").json()["text"]
+    assert "Recent errors.log (last 25 lines, redacted):" in diag
+    assert "Alice" not in diag and "?token=xyz" not in diag
+
+    # 3) Deduplicated AI fallback warning
+    warns = []
+    monkeypatch.setattr(ollama_mgr, "chat_json", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("boom")))
+    translate_res = pipeline.translate.translate_all_clips_words(
+        [{"word": "hi", "start": 0.0, "end": 0.5}],
+        [(1, 0.0, 1.0), (2, 2.0, 3.0)],
+        3, "Hindi", hardware.TIERS["standard"], model_override="qwen3.5:4b",
+        on_warn=warns.append,
+    )
+    assert 1 in translate_res and len(warns) == 1
+
+    # 4) Reset cleans CUDA_LIBS_DIR and manager.jobs
+    cuda_dummy = config.CUDA_LIBS_DIR / "cublas64_12.dll"
+    config.CUDA_LIBS_DIR.mkdir(parents=True, exist_ok=True)
+    cuda_dummy.write_text("dll", encoding="utf-8")
+    r_reset = c.post("/api/reset", json={"remove_ollama_models": False})
+    assert r_reset.status_code == 200
+    assert not cuda_dummy.exists() and not config.CUDA_LIBS_DIR.exists()
+    assert server.manager.jobs == {}
+
+    # 5) Transient CUDA error does not lock _cuda_failed permanently
+    pipeline.reset_cuda_flag()
+    attempts = []
+
+    class FakeWhisper:
+        def __init__(self, model_dir, device="cpu", compute_type="int8", cpu_threads=1):
+            attempts.append((device, compute_type))
+            if device == "cuda" and len([a for a in attempts if a[0] == "cuda"]) <= 2:
+                raise RuntimeError("CUDA out of memory")
+
+        def transcribe(self, arr, vad_filter=False):
+            return [], None
+
+    monkeypatch.setitem(sys.modules, "ctranslate2", types.SimpleNamespace(get_cuda_device_count=lambda: 1))
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=FakeWhisper))
+    monkeypatch.setattr(cuda_mgr, "register_dll_dirs", lambda: [])
+    j1 = Job("a.mp4", {})
+    pipeline._load_whisper(tmp_path, hardware.detect(), j1)
+    assert pipeline._cuda_failed is False and "CPU Whisper" in j1.runtime_flags
+
+    # Now let CUDA succeed on next call instead of remaining permanently locked out
+    class GoodCudaWhisper:
+        def __init__(self, model_dir, device="cpu", compute_type="int8", cpu_threads=1):
+            self.device = device
+
+        def transcribe(self, arr, vad_filter=False):
+            return [], None
+
+    monkeypatch.setitem(sys.modules, "faster_whisper", types.SimpleNamespace(WhisperModel=GoodCudaWhisper))
+    j2 = Job("b.mp4", {})
+    m2 = pipeline._load_whisper(tmp_path, hardware.detect(), j2)
+    assert m2.device == "cuda" and "GPU CUDA" in j2.runtime_flags
+

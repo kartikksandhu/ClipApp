@@ -196,6 +196,35 @@ def make_groups(words, n):
     return groups
 
 
+def _srt_ts(t: float) -> str:
+    ms_total = int(round(max(float(t), 0.0) * 1000))
+    h, rem = divmod(ms_total, 3600_000)
+    m, rem = divmod(rem, 60_000)
+    s, ms = divmod(rem, 1000)
+    return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+
+def make_srt(words, n: int) -> str:
+    """Build a SubRip (.srt) transcript from caption word timings (post-remap)."""
+    cues = []
+    idx = 1
+    for group in make_groups(words, n):
+        if len(group) == 1 and group[0].get("is_group"):
+            raw = str(group[0].get("word", ""))
+            start = float(group[0]["start"])
+            end = max(float(group[0]["end"]), start + 0.08)
+        else:
+            raw = " ".join(str(w.get("word", "")).strip() for w in group if str(w.get("word", "")).strip())
+            start = float(group[0]["start"])
+            end = max(float(group[-1]["end"]), start + 0.08)
+        txt = " ".join(raw.replace("{", "").replace("}", "").replace("\\N", " ").split())
+        if not txt:
+            continue
+        cues.append(f"{idx}\n{_srt_ts(start)} --> {_srt_ts(end)}\n{txt}")
+        idx += 1
+    return ("\n\n".join(cues) + "\n") if cues else ""
+
+
 def make_ass(words, sub_y, hook, hook_y, n, cta="", dur=0.0, style="hormozi", emph=(), sub_font="Montserrat"):
     st = STYLES.get(style, STYLES["hormozi"])
     hook_font = sub_font if any("\u0900" <= ch <= "\u097f" for ch in (hook or "")) else "Montserrat"
@@ -957,4 +986,11 @@ def render_clip(src: str, out: str, start: float, end: float, words: list, hook:
     if rc != 0 or not os.path.exists(out):
         msg = "\n".join(l for l in tail_lines if "=" not in l.split(" ")[0])[-600:]
         raise RuntimeError(f"Rendering failed: {msg}")
+    if opts.get("subs", True) and rel:
+        try:
+            srt_text = make_srt(rel, opts.get("words_per_line", 3))
+            if srt_text:
+                Path(out).with_suffix(".srt").write_text(srt_text, encoding="utf-8")
+        except OSError:
+            pass
     return out

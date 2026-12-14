@@ -4,8 +4,6 @@ import traceback
 
 from . import config, hardware, models, ollama_mgr, tools
 
-WHISPER_MB = {"tiny": 75, "base": 145, "small": 485, "medium": 1500}
-
 
 class SetupState:
     def __init__(self):
@@ -49,7 +47,7 @@ class SetupState:
             tools.ensure_ytdlp()
 
             ollama_missing = bool(tier.llm) and tools.IS_WIN and not ollama_mgr.find_ollama()
-            w_whisper = WHISPER_MB[tier.whisper]
+            w_whisper = models.MODEL_META.get(tier.whisper, {}).get("mb", 500)
             w_install = 1000 if ollama_missing else 0
             w_pull = max(tier.download_mb - w_whisper, 0) if tier.llm else 0
             total = float(w_whisper + w_install + w_pull) or 1.0

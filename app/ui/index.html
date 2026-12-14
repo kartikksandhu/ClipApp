@@ -644,7 +644,8 @@ details.adv[open] > summary svg{transform:rotate(90deg)}
   display:flex;align-items:flex-start;justify-content:space-between;gap:14px;
 }
 .pipe-head h2{margin:0 0 3px;font-size:16px;font-weight:600;letter-spacing:-.01em}
-.pipe-status-row{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink-2)}
+.pipe-status-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;font-size:12px;color:var(--ink-2)}
+.spec-pill.is-warn{color:var(--warn,#ff9f0a);border-color:rgba(255,159,10,.35);background:rgba(255,159,10,.08)}
 
 .stepper{
   display:grid;grid-template-columns:repeat(5,1fr);
@@ -1287,6 +1288,7 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
               <div class="pipe-status-row">
                 <span id="jobStateTag" class="pick-badge">Running</span>
                 <span id="jobMeta" class="num">0% · 0:00</span>
+                <span id="jobFlags" style="display:inline-flex;flex-wrap:wrap;gap:6px"></span>
               </div>
             </div>
             <button type="button" id="btnCancel" class="destructive">Cancel</button>
@@ -2202,6 +2204,14 @@ function renderJobState(j) {
   const stMap = { queued: 'Queued', running: 'Running', done: 'Completed', error: 'Failed', cancelled: 'Cancelled' };
   stTag.textContent = stMap[j.status] || j.status;
   stTag.style.color = j.status === 'done' ? 'var(--ok)' : j.status === 'error' ? 'var(--bad)' : 'var(--ink-2)';
+  const flagsEl = $('jobFlags');
+  if (flagsEl) {
+    const flags = Array.isArray(j.runtime_flags) ? j.runtime_flags : [];
+    flagsEl.innerHTML = flags.map(f => {
+      const warn = /fallback/i.test(f);
+      return `<span class="spec-pill${warn ? ' is-warn' : ''}">${esc(f)}</span>`;
+    }).join('');
+  }
   updateStepper(j.stage, j.status);
 
   if (j.logs && j.logs.length) {
@@ -2943,18 +2953,22 @@ function renderTranscriptList() {
     : '<div class="muted" style="padding:18px;text-align:center">No matching transcript lines.</div>';
 
   const srcOk = !!(activeJob && activeJob.source_available);
+  const fullSrcOk = !!(activeJob && (activeJob.full_source_available !== undefined ? activeJob.full_source_available : activeJob.source_available));
+  const fastMsg = 'Full source video was not downloaded (Fast YouTube mode) — click Create Clip to download & render just this selection.';
   show('trMissingNote', !srcOk);
   if (a != null && trSegs[a]) {
     const endIdx = b != null && trSegs[b] ? b : a;
     const t0 = trSegs[a].start;
     const t1 = trSegs[endIdx].end;
     $('trSelInfo').textContent = `${fmt(t0)} – ${fmt(t1)} (${Math.round(t1 - t0)}s)`;
-    $('btnPreviewTrSel').disabled = !srcOk;
+    $('btnPreviewTrSel').disabled = !fullSrcOk;
+    $('btnPreviewTrSel').title = fullSrcOk ? 'Play selected transcript range' : (srcOk ? fastMsg : 'Source video was cleaned up. Re-download to edit.');
     $('btnMakeCustom').disabled = !srcOk || (t1 - t0 < 3);
     $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
   } else {
     $('trSelInfo').textContent = 'Click segments to select start & end';
     $('btnPreviewTrSel').disabled = true;
+    $('btnPreviewTrSel').title = fullSrcOk ? 'Play selected transcript range' : (srcOk ? fastMsg : 'Source video was cleaned up. Re-download to edit.');
     $('btnMakeCustom').disabled = true;
     $('btnMakeCustom').title = srcOk ? '' : 'Source video was cleaned up. Re-download to edit.';
   }

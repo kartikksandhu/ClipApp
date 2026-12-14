@@ -318,7 +318,7 @@ def llm_pick(segs, energy, tier, min_len, max_len, focus="", video_title="", upl
 
 def pick_clips(segs, energy, tier, n, min_len, max_len, focus="", video_title="", uploader="",
                progress=lambda f, m: None, cancelled=lambda: False, scenes=(), min_score: float = MIN_SCORE,
-               model_override: str | None = None):
+               model_override: str | None = None, on_warn=None):
     """Returns up to n clips sorted by start time. The AI is strict, so it may return fewer than n."""
     model = model_override or ollama_mgr.effective_llm(tier)
     ai = []
@@ -329,7 +329,9 @@ def pick_clips(segs, energy, tier, n, min_len, max_len, focus="", video_title=""
                           progress, cancelled, n=n, scenes=scenes, min_score=min_score, model_override=model)
         except ollama_mgr.Cancelled:
             raise
-        except Exception:
+        except Exception as exc:
+            if on_warn:
+                on_warn(f"AI moment selection failed ({exc}); using Auto Pick fallback.")
             ai = []
     picked = _dedupe(ai, n)
     # safety net: no AI (Lite) or the AI found nothing -> score by speech patterns + loudness

@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 from . import config
@@ -140,3 +141,57 @@ def run_stream(cmd, on_line, job=None):
     if job is not None and job.cancelled:
         raise Cancelled()
     return p.returncode, tail
+
+
+class InstallTaskState:
+    """Thread-safe background installer progress state shared by Whisper and CUDA downloads."""
+
+    def __init__(self, extra_fn=None):
+        self._lock = threading.Lock()
+        self._extra_fn = extra_fn
+        self.running = False
+        self.done = False
+        self.progress = 0.0
+        self.message = ""
+        self.error = ""
+        self.extra: dict = {}
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            out = {
+                "running": self.running,
+                "done": self.done,
+                "progress": self.progress,
+                "message": self.message,
+                "error": self.error,
+                **self.extra,
+            }
+        if self._extra_fn:
+            out.update(self._extra_fn())
+        return out
+
+    def start(self, work_fn, initial_msg: str, extra: dict | None = None) -> bool:
+        with self._lock:
+            if self.running:
+                return False
+            self.running, self.done, self.progress, self.error = True, False, 0.0, ""
+            self.message = initial_msg
+            self.extra = dict(extra or {})
+
+        def worker():
+            try:
+                done_msg = work_fn(lambda f, m: self._set(f, m))
+                with self._lock:
+                    self.running, self.done, self.progress = False, True, 1.0
+                    self.message = done_msg or "Ready"
+            except Exception as exc:
+                with self._lock:
+                    self.running, self.error, self.message = False, str(exc) or exc.__class__.__name__, "Download failed"
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def _set(self, f: float, m: str) -> None:
+        with self._lock:
+            self.progress = round(min(max(f, 0.0), 1.0), 4)
+            self.message = m

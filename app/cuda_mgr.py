@@ -9,7 +9,7 @@ from pathlib import Path
 
 import requests
 
-from . import config
+from . import config, tools
 
 _DLL_HANDLES = []
 _PACKAGES = ("nvidia-cublas-cu12", "nvidia-cudnn-cu12")
@@ -100,51 +100,18 @@ def install_cuda_libs(progress=lambda frac, msg: None) -> Path:
     return dest
 
 
-class CudaInstallState:
+class CudaInstallState(tools.InstallTaskState):
     def __init__(self):
-        self._lock = threading.Lock()
-        self.running = False
-        self.done = False
-        self.progress = 0.0
-        self.message = ""
-        self.error = ""
-
-    def snapshot(self) -> dict:
-        with self._lock:
-            return {
-                "installed": is_ready(),
-                "running": self.running,
-                "done": self.done,
-                "progress": self.progress,
-                "message": self.message,
-                "error": self.error,
-            }
+        super().__init__(extra_fn=lambda: {"installed": is_ready()})
 
     def start(self) -> bool:
-        with self._lock:
-            if self.running:
-                return False
-            self.running, self.done, self.progress, self.error = True, False, 0.0, ""
-            self.message = "Starting GPU speech acceleration setup..."
+        def run(prog):
+            from . import pipeline
+            install_cuda_libs(progress=prog)
+            pipeline.reset_cuda_flag()
+            return "GPU speech acceleration ready"
 
-        def worker():
-            try:
-                from . import pipeline
-                install_cuda_libs(progress=lambda f, m: self._set(f, m))
-                pipeline.reset_cuda_flag()
-                with self._lock:
-                    self.running, self.done, self.progress, self.message = False, True, 1.0, "GPU speech acceleration ready"
-            except Exception as exc:
-                with self._lock:
-                    self.running, self.error, self.message = False, str(exc) or exc.__class__.__name__, "GPU install failed"
-
-        threading.Thread(target=worker, daemon=True).start()
-        return True
-
-    def _set(self, f: float, m: str) -> None:
-        with self._lock:
-            self.progress = round(min(max(f, 0.0), 1.0), 4)
-            self.message = m
+        return super().start(run, "Starting GPU speech acceleration setup...")
 
 
 CUDA_STATE = CudaInstallState()
