@@ -400,12 +400,12 @@ def _load_face_detector(cv2):
 
 def track_face_centers(samples: list[tuple[float, list[tuple[float, float]]]],
                        cuts: list[float] | tuple[float, ...] = (),
-                       dead_zone: float = 0.04) -> list[tuple[float, float]]:
+                       dead_zone: float = 0.10) -> list[tuple[float, float]]:
     """Convert raw per-timestamp face detections [(t_out, [(cx, area), ...])] into crop keyframes.
 
     - Prefers speaker continuity (nearest to previous center unless a new face is >1.6x larger for 2 samples).
-    - Holds still inside `dead_zone` to eliminate talking-head micro-jitter.
-    - Resets and emits a step jump at scene `cuts` instead of panning across cuts.
+    - Holds still inside `dead_zone` and requires 2 consecutive out-of-zone samples before panning.
+    - Emits hold keyframes before moves and step jumps at scene `cuts` instead of sliding.
     """
     if not samples:
         return []
@@ -429,7 +429,9 @@ def track_face_centers(samples: list[tuple[float, list[tuple[float, float]]]],
     for b_idx, (cut_t, bucket) in enumerate(buckets):
         prev_cx: float | None = None
         locked_cx: float | None = None
+        last_hold_t: float | None = None
         switch_cand = 0
+        move_cand = 0
         scene_kfs: list[tuple[float, float]] = []
         for t_out, faces in bucket:
             if not faces:
@@ -451,9 +453,20 @@ def track_face_centers(samples: list[tuple[float, list[tuple[float, float]]]],
                     else:
                         cx = nearest[0]
             prev_cx = cx
-            if locked_cx is None or abs(cx - locked_cx) >= dead_zone:
+            if locked_cx is None:
                 locked_cx = cx
                 scene_kfs.append((t_out, locked_cx))
+            elif abs(cx - locked_cx) >= dead_zone:
+                move_cand += 1
+                if move_cand >= 2:
+                    if last_hold_t is not None and last_hold_t > scene_kfs[-1][0] + 0.002 and t_out > last_hold_t + 0.002:
+                        scene_kfs.append((last_hold_t, locked_cx))
+                    locked_cx = cx
+                    scene_kfs.append((t_out, locked_cx))
+                    move_cand = 0
+            else:
+                move_cand = 0
+            last_hold_t = t_out
 
         if not scene_kfs:
             continue

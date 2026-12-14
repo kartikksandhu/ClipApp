@@ -686,17 +686,19 @@ def test_face_tracker_hooks_ducking_and_diagnostics(monkeypatch, home, sample_vi
     from app import config, hardware, metadata, ollama_mgr, render, server, tools
     from app.jobs import Job
 
-    # 1) Pure track_face_centers: dead-zone, speaker continuity, and scene-cut jump
+    # 1) Pure track_face_centers: dead-zone (0.10), 2-sample move confirmation, speaker continuity, and scene-cut jump
     samples = [
         (0.5, [(0.25, 100.0), (0.78, 90.0)]),
-        (1.0, [(0.27, 100.0), (0.78, 90.0)]),       # inside 0.04 dead-zone -> no extra kf
+        (1.0, [(0.31, 100.0), (0.78, 90.0)]),       # inside 0.10 dead-zone -> holds 0.25
         (1.5, [(0.26, 100.0), (0.78, 190.0)]),      # 1st >1.6x dominant detection -> holds 0.25
-        (2.0, [(0.26, 100.0), (0.78, 190.0)]),      # 2nd consecutive -> switches cleanly to 0.78
+        (2.0, [(0.26, 100.0), (0.78, 190.0)]),      # speaker switch -> 1st move sample
+        (2.5, [(0.26, 100.0), (0.78, 190.0)]),      # 2nd out-of-zone sample -> moves to 0.78
         (5.2, [(0.22, 120.0)]),                     # after scene cut at 5.0
     ]
-    kfs = render.track_face_centers(samples, cuts=[5.0], dead_zone=0.04)
+    kfs = render.track_face_centers(samples, cuts=[5.0])
     assert kfs[0] == (0.5, 0.25)
-    assert (2.0, 0.78) in kfs
+    assert (2.5, 0.78) in kfs
+    assert (1.5, 0.25) in kfs or (2.0, 0.25) in kfs  # hold keyframe before pan
     # Scene jump emitted right before post-cut keyframe
     jump_idx = [i for i, (t, _) in enumerate(kfs) if abs(t - 5.2) < 0.01][0]
     assert kfs[jump_idx - 1][1] == 0.78 and abs(kfs[jump_idx - 1][0] - 5.0) < 0.02
@@ -825,3 +827,81 @@ def test_session_recovery_meta_patch_preview_frame_and_open_logs(monkeypatch, ho
     # 5) Verify ytdlp_js_args returns valid --js-runtimes flag when deno/node is present
     js_args = tools.ytdlp_js_args()
     assert js_args == [] or (len(js_args) == 2 and js_args[0] == "--js-runtimes")
+
+
+def test_fast_youtube_custom_whisper_cuda_and_sentence_translation(monkeypatch, home, sample_video, tmp_path):
+    import shutil
+    from fastapi.testclient import TestClient
+    from app import config, cuda_mgr, hardware, models, ollama_mgr, pipeline, server, translate
+    from app.jobs import Job
+
+    setup_ready("lite")
+    c = TestClient(server.app)
+
+    # 1) Custom Whisper model + large-v3-turbo + fast_youtube_mode + CUDA endpoints
+    assert "large-v3-turbo" in models.REPOS
+    assert c.post("/api/settings", json={"whisper_model": "bad-model"}).status_code == 400
+    assert c.post("/api/settings", json={"whisper_model": "large-v3-turbo", "fast_youtube_mode": True}).status_code == 200
+    assert models.effective_whisper(hardware.TIERS["lite"]) == "large-v3-turbo"
+    ws = c.get("/api/whisper/status").json()
+    assert any(m["key"] == "large-v3-turbo" for m in ws["models"])
+    assert "installed" in c.get("/api/cuda/status").json()
+    # Reset whisper_model back to Tier Default for fast mode test
+    assert c.post("/api/settings", json={"whisper_model": ""}).status_code == 200
+
+    # 2) Sentence-level translation groups full sentences and distributes across caption groups
+    sent_calls = []
+
+    def fake_sent_chat(model, system, user, num_ctx, timeout=900, temperature=0.3, num_predict=700, format_schema=None):
+        sent_calls.append(user)
+        return {"lines": ["Yeh poora sentence ek saath translate hua"]}
+
+    monkeypatch.setattr(ollama_mgr, "ensure_running", lambda: None)
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: "qwen3.5:4b")
+    monkeypatch.setattr(ollama_mgr, "chat_json", fake_sent_chat)
+    six_words = [
+        {"word": "This", "start": 0.5, "end": 0.9},
+        {"word": "whole", "start": 0.9, "end": 1.3},
+        {"word": "sentence", "start": 1.3, "end": 1.8},
+        {"word": "translates", "start": 1.8, "end": 2.3},
+        {"word": "with", "start": 2.3, "end": 2.7},
+        {"word": "context.", "start": 2.7, "end": 3.2},
+    ]
+    tr_groups = translate.translate_clip_words(six_words, 0.0, 4.0, 3, "Hinglish", hardware.TIERS["standard"])
+    assert len(sent_calls) == 1 and len(tr_groups) == 2
+    assert tr_groups[0]["start"] == 0.5 and tr_groups[1]["end"] == 3.2
+
+    # 3) parse_json3_captions + Fast YouTube captions-first skips full download()
+    j3 = tmp_path / "demo.en.json3"
+    j3.write_text(json.dumps({
+        "events": [
+            {"tStartMs": 1000, "dDurationMs": 8000, "segs": [{"utf8": "First point here."}]},
+            {"tStartMs": 9000, "dDurationMs": 8000, "segs": [{"utf8": "Second point here."}]},
+            {"tStartMs": 17000, "dDurationMs": 8000, "segs": [{"utf8": "Third point here."}]},
+            {"tStartMs": 25000, "dDurationMs": 8000, "segs": [{"utf8": "Fourth point here."}]},
+            {"tStartMs": 33000, "dDurationMs": 8000, "segs": [{"utf8": "Fifth point here."}]},
+        ]
+    }), encoding="utf-8")
+    p_segs, p_words, p_dur = pipeline.parse_json3_captions(j3)
+    assert len(p_segs) == 5 and len(p_words) >= 10 and p_dur >= 41.0
+
+    monkeypatch.setattr(pipeline, "download", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Full download should not run!")))
+    monkeypatch.setattr(pipeline, "_fetch_youtube_subs", lambda job, url, wd: (p_segs, p_words, p_dur))
+    monkeypatch.setattr(pipeline.picker, "pick_clips", lambda *a, **kw: [{"start": 5.0, "end": 28.0, "score": 8.5}])
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: None)
+
+    def fake_dl_section(job, url, start, end, out_path, tier):
+        shutil.copy2(sample_video, out_path)
+        return out_path
+
+    monkeypatch.setattr(pipeline, "download_section", fake_dl_section)
+    monkeypatch.setattr(pipeline, "transcribe", lambda job, src, tier, hw, g="", **kw: (
+        [{"start": 2.0, "end": 20.0, "text": "Aligned words."}],
+        [{"word": "Aligned", "start": 2.0, "end": 2.6}, {"word": "words.", "start": 2.6, "end": 3.2}],
+        25.0,
+    ))
+    j_fast = Job("https://www.youtube.com/watch?v=fast123", {"clips": 1, "min_len": 15, "max_len": 40, "subs": True})
+    j_fast.title = "Fast YT Test"
+    pipeline.run_job(j_fast)
+    assert j_fast.status == "done" and len(j_fast.clips) == 1
+    assert j_fast.clips[0]["src_offset"] == 2.0 and Path(j_fast.clips[0]["path"]).exists()

@@ -1,5 +1,6 @@
 """Download the Whisper speech model with resume, retries and real progress."""
 import fnmatch
+import threading
 import time
 from pathlib import Path
 
@@ -12,9 +13,33 @@ REPOS = {
     "base": "Systran/faster-whisper-base",
     "small": "Systran/faster-whisper-small",
     "medium": "Systran/faster-whisper-medium",
+    "large-v3-turbo": "Systran/faster-whisper-large-v3-turbo",
+}
+MODEL_META = {
+    "tiny": {"label": "tiny (~80 MB)", "mb": 80},
+    "base": {"label": "base (~150 MB)", "mb": 150},
+    "small": {"label": "small (~500 MB)", "mb": 500},
+    "medium": {"label": "medium (~1.5 GB)", "mb": 1500},
+    "large-v3-turbo": {"label": "large-v3-turbo (~1.6 GB · best for Hindi/Hinglish)", "mb": 1600},
 }
 WANTED = ["config.json", "preprocessor_config.json", "model.bin", "tokenizer.json", "vocabulary.*"]
 HF = "https://huggingface.co"
+
+
+def effective_whisper(tier, settings: dict | None = None) -> str:
+    """Return user's custom Whisper model if selected and valid, otherwise the tier default."""
+    s = settings if settings is not None else config.load_settings()
+    custom = str(s.get("whisper_model") or "").strip()
+    if custom in REPOS:
+        return custom
+    return getattr(tier, "whisper", "small")
+
+
+def list_models() -> list[dict]:
+    return [
+        {"key": k, "label": MODEL_META[k]["label"], "mb": MODEL_META[k]["mb"], "installed": is_ready(k)}
+        for k in REPOS
+    ]
 
 
 def model_dir(name: str) -> Path:
@@ -106,3 +131,51 @@ def download_whisper(name: str, progress=lambda frac, msg: None) -> Path:
     (d / ".complete").write_text("ok")
     progress(1.0, "Speech model ready")
     return d
+
+
+class WhisperInstallState:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.running = False
+        self.done = False
+        self.progress = 0.0
+        self.message = ""
+        self.error = ""
+        self.model = ""
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "running": self.running, "done": self.done,
+                "progress": self.progress, "message": self.message,
+                "error": self.error, "model": self.model,
+            }
+
+    def start(self, name: str) -> bool:
+        if name not in REPOS:
+            raise ValueError(f"Unknown Whisper model: {name}")
+        with self._lock:
+            if self.running:
+                return False
+            self.running, self.done, self.progress, self.error, self.model = True, False, 0.0, "", name
+            self.message = f"Downloading {name}..."
+
+        def worker():
+            try:
+                download_whisper(name, progress=lambda f, m: self._set(f, m))
+                with self._lock:
+                    self.running, self.done, self.progress, self.message = False, True, 1.0, f"{name} ready"
+            except Exception as exc:
+                with self._lock:
+                    self.running, self.error, self.message = False, str(exc) or exc.__class__.__name__, "Download failed"
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def _set(self, f: float, m: str) -> None:
+        with self._lock:
+            self.progress = round(min(max(f, 0.0), 1.0), 4)
+            self.message = m
+
+
+WHISPER_STATE = WhisperInstallState()

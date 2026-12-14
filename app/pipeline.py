@@ -10,7 +10,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config, hardware, metadata, models, ollama_mgr, picker, render, tools, translate
+from . import config, cuda_mgr, hardware, metadata, models, ollama_mgr, picker, render, tools, translate
 from .tools import Cancelled
 
 
@@ -89,6 +89,103 @@ def expand_sources(raw_sources: list[str], max_items: int = 10) -> dict:
 
 # ---------- stages ----------
 
+def _fmt_hhmmss(t: float) -> str:
+    t = max(0.0, float(t))
+    h = int(t // 3600)
+    m = int((t % 3600) // 60)
+    s = t % 60
+    return f"{h:02d}:{m:02d}:{s:05.2f}"
+
+
+def parse_json3_captions(path: Path) -> tuple[list[dict], list[dict], float]:
+    """Parse YouTube json3 subtitle file into (segments, words, duration)."""
+    data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    segs: list[dict] = []
+    words: list[dict] = []
+    max_t = 0.0
+    for ev in data.get("events") or []:
+        t0 = float(ev.get("tStartMs") or 0.0) / 1000.0
+        dur = float(ev.get("dDurationMs") or 0.0) / 1000.0
+        raw_segs = ev.get("segs") or []
+        parts = []
+        ev_words = []
+        for s in raw_segs:
+            txt = str(s.get("utf8") or "").replace("\n", " ").strip()
+            if not txt:
+                continue
+            parts.append(txt)
+            w_off = float(s.get("tOffsetMs") or 0.0) / 1000.0
+            for tok in txt.split():
+                ev_words.append((tok, t0 + w_off))
+        line = " ".join(parts).strip()
+        if not line:
+            continue
+        t1 = max(t0 + max(dur, 0.4), t0 + 0.4)
+        max_t = max(max_t, t1)
+        segs.append({"start": round(t0, 2), "end": round(t1, 2), "text": line})
+        if ev_words:
+            step = max(0.08, (t1 - t0) / max(len(ev_words), 1))
+            for idx, (tok, ws) in enumerate(ev_words):
+                we = ev_words[idx + 1][1] if idx + 1 < len(ev_words) else t1
+                words.append({"word": tok, "start": round(ws, 3), "end": round(max(we, ws + min(0.25, step)), 3)})
+    return segs, words, max_t
+
+
+def _fetch_youtube_subs(job, url: str, workdir: Path) -> tuple[list[dict], list[dict], float] | None:
+    """Quickly fetch existing/auto YouTube json3 captions without downloading the video."""
+    import subprocess
+    sub_tmpl = str(workdir / "yt_sub.%(ext)s")
+    cmd = [
+        tools.ensure_ytdlp(), "--skip-download", "--no-playlist", "--no-warnings",
+        *tools.ytdlp_js_args(),
+        "--write-sub", "--write-auto-sub", "--sub-format", "json3",
+        "--sub-langs", "en,hi,es,fr,pt,en-US,en-GB,hi-orig",
+        "--print", "TITLE %(title)s", "--print", "UPLOADER %(uploader)s",
+        "-o", sub_tmpl, url,
+    ]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=45,
+                           errors="replace", **tools.popen_kwargs())
+        for line in (r.stdout or "").splitlines():
+            if line.startswith("TITLE ") and not job.title:
+                job.title = line[6:].strip()
+            elif line.startswith("UPLOADER ") and not job.uploader:
+                job.uploader = line[9:].strip()
+        files = sorted(workdir.glob("*.json3"), key=lambda p: p.stat().st_size, reverse=True)
+        for jf in files:
+            segs, words, dur = parse_json3_captions(jf)
+            if len(segs) >= 5 and dur >= 15.0:
+                job.log(f"Fetched YouTube captions ({len(segs)} lines, skipping full download)")
+                return segs, words, dur
+    except Exception:
+        pass
+    return None
+
+
+def download_section(job, url: str, start: float, end: float, out_path: Path, tier) -> Path:
+    """Download only a [start, end] clip slice using yt-dlp --download-sections."""
+    h = tier.max_height
+    sec_arg = f"*{_fmt_hhmmss(start)}-{_fmt_hhmmss(end)}"
+    tmp_tmpl = str(out_path.with_suffix(".%(ext)s"))
+    cmd = [
+        tools.ensure_ytdlp(), "--no-playlist", "--newline", "--no-colors",
+        *tools.ytdlp_js_args(),
+        "--download-sections", sec_arg,
+        "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b", "-S", "vcodec:h264,acodec:aac",
+        "--merge-output-format", "mp4", "--ffmpeg-location", str(Path(tools.find_ffmpeg()).parent),
+        "-o", tmp_tmpl, url,
+    ]
+    rc, tail = tools.run_stream(cmd, lambda _: None, job)
+    job.check()
+    cands = sorted(out_path.parent.glob(out_path.stem + ".*"), key=lambda p: p.stat().st_size, reverse=True)
+    cands = [f for f in cands if f.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
+    if rc != 0 or not cands:
+        raise RuntimeError("Section download failed: " + "\n".join(tail[-3:]))
+    if cands[0] != out_path:
+        cands[0].replace(out_path)
+    return out_path
+
+
 def download(job, url: str, workdir: Path, tier) -> Path:
     h = tier.max_height
     ansi_re = re.compile(r"\x1b\[[0-9;]*m")
@@ -164,6 +261,11 @@ def media_duration(src: Path) -> float:
 _cuda_failed = False
 
 
+def reset_cuda_flag() -> None:
+    global _cuda_failed
+    _cuda_failed = False
+
+
 def _load_whisper(model_dir: Path, hw, job):
     global _cuda_failed
     import numpy as np
@@ -171,32 +273,44 @@ def _load_whisper(model_dir: Path, hw, job):
 
     threads = min(max(1, (hw.cpu_cores or 2) - 1), 8)
     if not _cuda_failed:
-        m = None
+        cuda_mgr.register_dll_dirs()
         try:
             import ctranslate2
             if ctranslate2.get_cuda_device_count() > 0:
-                m = WhisperModel(str(model_dir), device="cuda", compute_type="float16")
-                segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
-                list(segs)
-                job.log("Speech model running on GPU (CUDA)")
-                return m
+                for ctype in ("float16", "int8_float16"):
+                    m = None
+                    try:
+                        m = WhisperModel(str(model_dir), device="cuda", compute_type=ctype)
+                        segs, _ = m.transcribe(np.zeros(1600, dtype=np.float32), vad_filter=False)
+                        list(segs)
+                        job.log(f"Speech model running on GPU (CUDA, {ctype})")
+                        return m
+                    except Exception:
+                        m = None
+                        gc.collect()
+                _cuda_failed = True
         except Exception:
             _cuda_failed = True
-            m = None
             gc.collect()
     job.log(f"Speech model running on CPU ({threads} threads)")
     return WhisperModel(str(model_dir), device="cpu", compute_type="int8", cpu_threads=threads)
 
 
-def transcribe(job, src: Path, tier, hw, glossary: str = "", task: str = "transcribe") -> tuple:
+def transcribe(job, src: Path, tier, hw, glossary: str = "", task: str = "transcribe",
+               model_name: str | None = None) -> tuple:
     """Audio is decoded by our own ffmpeg and passed to Whisper as an array (no PyAV involved)."""
     import subprocess
 
     import numpy as np
 
-    if not models.is_ready(tier.whisper):
-        raise RuntimeError("The speech model is missing. Open Settings and run the setup again.")
-    job.set("transcribe", 0.15, "Loading speech model...")
+    w_name = model_name or models.effective_whisper(tier)
+    if not models.is_ready(w_name):
+        if w_name != tier.whisper:
+            job.set("transcribe", 0.14, f"Downloading speech model ({w_name})...")
+            models.download_whisper(w_name, progress=lambda f, m: job.set("transcribe", 0.14, m))
+        else:
+            raise RuntimeError("The speech model is missing. Open Settings and run the setup again.")
+    job.set("transcribe", 0.15, f"Loading speech model ({w_name})...")
     model = None
     beam = 1 if tier.key in ("lite", "basic", "standard") else 2
     total = media_duration(src) or 1.0
@@ -212,7 +326,7 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "", task: str = "transc
     buf = np.zeros(0, dtype=np.float32)
     offset, eof = 0.0, False
     try:
-        model = _load_whisper(models.model_dir(tier.whisper), hw, job)
+        model = _load_whisper(models.model_dir(w_name), hw, job)
         while True:
             while not eof and len(buf) < BLOCK_S * SR:
                 data = p.stdout.read(SR * 4 * 20)
@@ -369,6 +483,15 @@ def run_job(job):
     try:
         src_in = job.source.strip().strip('"')
         is_local = os.path.exists(src_in)
+        glossary = str(o.get("glossary", ""))
+        translate_to = str(o.get("translate_to") or "").strip()
+        whisper_task = "translate" if translate_to == "English" else "transcribe"
+        whisper_name = models.effective_whisper(tier, settings)
+
+        fast_mode = False
+        segs, words, duration, energy, scenes = [], [], 0.0, [], []
+        loaded_cache = False
+        src = None
         if is_local:
             src = Path(src_in)
             job.title = src.stem
@@ -380,51 +503,58 @@ def run_job(job):
             if not re.match(r"^https?://", src_in):
                 raise RuntimeError("That does not look like a link or a video file.")
             source_key = f"url:{src_in}"
-            if cache_on:
-                protect = getattr(job, "protected_paths", lambda: ())()
-                config.cleanup_cache(settings.get("cache_keep_days", 7), protect=protect)
-                cached_mp4, cached_info = _url_cache_paths(src_in)
-                if cached_mp4.exists() and cached_mp4.stat().st_size > 0:
-                    try:
-                        os.utime(cached_mp4, None)
-                    except OSError:
-                        pass
-                    if cached_info.exists():
+            cached_mp4, cached_info = _url_cache_paths(src_in)
+            has_cached_vid = cache_on and cached_mp4.exists() and cached_mp4.stat().st_size > 0
+            is_yt = bool(re.match(r"^https?://(www\.|m\.)?(youtube\.com|youtu\.be)/", src_in, re.I))
+            if bool(settings.get("fast_youtube_mode", True)) and is_yt and not has_cached_vid and whisper_task == "transcribe":
+                job.set("download", 0.06, "Fetching YouTube captions (fast mode)...")
+                fast_subs = _fetch_youtube_subs(job, src_in, work)
+                if fast_subs is not None:
+                    segs, words, duration = fast_subs
+                    fast_mode = True
+                    job.src_path = ""
+                    job.set("analyze", 0.56, "Using YouTube captions (skipping full download)")
+
+            if not fast_mode:
+                if cache_on:
+                    protect = getattr(job, "protected_paths", lambda: ())()
+                    config.cleanup_cache(settings.get("cache_keep_days", 7), protect=protect)
+                    if has_cached_vid:
                         try:
-                            meta = json.loads(cached_info.read_text(encoding="utf-8"))
-                            job.title = meta.get("title", "")
-                            job.uploader = meta.get("uploader", "")
-                        except Exception:
+                            os.utime(cached_mp4, None)
+                        except OSError:
                             pass
-                    src = cached_mp4
-                    job.set("download", 0.15, "Using cached video download")
-                    job.log("Reused cached download")
+                        if cached_info.exists():
+                            try:
+                                meta = json.loads(cached_info.read_text(encoding="utf-8"))
+                                job.title = meta.get("title", "")
+                                job.uploader = meta.get("uploader", "")
+                            except Exception:
+                                pass
+                        src = cached_mp4
+                        job.set("download", 0.15, "Using cached video download")
+                        job.log("Reused cached download")
+                    else:
+                        job.set("download", 0.02, "Downloading video...")
+                        dl_path = download(job, src_in, work, tier)
+                        config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
+                        tmp_cache = cached_mp4.with_suffix(".tmp.mp4")
+                        shutil.move(str(dl_path), str(tmp_cache))
+                        tmp_cache.replace(cached_mp4)
+                        cached_info.write_text(
+                            json.dumps({"title": job.title, "uploader": job.uploader, "url": src_in}),
+                            encoding="utf-8",
+                        )
+                        src = cached_mp4
+                    job.src_path = str(src)
                 else:
                     job.set("download", 0.02, "Downloading video...")
-                    dl_path = download(job, src_in, work, tier)
-                    config.CACHE_DIR.mkdir(parents=True, exist_ok=True)
-                    tmp_cache = cached_mp4.with_suffix(".tmp.mp4")
-                    shutil.move(str(dl_path), str(tmp_cache))
-                    tmp_cache.replace(cached_mp4)
-                    cached_info.write_text(
-                        json.dumps({"title": job.title, "uploader": job.uploader, "url": src_in}),
-                        encoding="utf-8",
-                    )
-                    src = cached_mp4
-                job.src_path = str(src)
-            else:
-                job.set("download", 0.02, "Downloading video...")
-                src = download(job, src_in, work, tier)
-                job.src_path = ""
+                    src = download(job, src_in, work, tier)
+                    job.src_path = ""
         job.check()
 
-        glossary = str(o.get("glossary", ""))
-        translate_to = str(o.get("translate_to") or "").strip()
-        whisper_task = "translate" if translate_to == "English" else "transcribe"
-        tr_path = _transcript_cache_path(source_key, tier.whisper, glossary, task=whisper_task)
-        loaded_cache = False
-        segs, words, duration, energy, scenes = [], [], 0.0, [], []
-        if cache_on and tr_path.exists():
+        tr_path = _transcript_cache_path(source_key, whisper_name, glossary, task=whisper_task)
+        if not fast_mode and cache_on and tr_path.exists():
             try:
                 saved = json.loads(tr_path.read_text(encoding="utf-8"))
                 segs = saved["segments"]
@@ -439,11 +569,13 @@ def run_job(job):
             except Exception:
                 loaded_cache = False
 
-        if not loaded_cache:
-            if whisper_task == "transcribe":
+        if not fast_mode and not loaded_cache:
+            if whisper_task == "transcribe" and whisper_name == tier.whisper:
                 segs, words, duration = transcribe(job, src, tier, hw, glossary)
-            else:
+            elif whisper_name == tier.whisper:
                 segs, words, duration = transcribe(job, src, tier, hw, glossary, task=whisper_task)
+            else:
+                segs, words, duration = transcribe(job, src, tier, hw, glossary, task=whisper_task, model_name=whisper_name)
             if not segs:
                 raise RuntimeError("No speech was found in this video.")
             job.check()
@@ -533,7 +665,7 @@ def run_job(job):
 
         render_opts = {
             **o,
-            "has_audio": render.has_audio(str(src)),
+            "has_audio": True if fast_mode else render.has_audio(str(src)),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
             "scenes": scenes,
         }
@@ -542,14 +674,58 @@ def run_job(job):
             job.check()
             base = 0.72 + 0.28 * (i - 1) / len(picks)
             span = 0.28 / len(picks)
+            clip_render_words = translated_words.get(i, words)
+            clip_src = src
+            clip_offset = 0.0
+            clip_render_opts = render_opts
+
+            if fast_mode:
+                sec_start = max(float(c["start"]) - 3.0, 0.0)
+                sec_end = float(c["end"]) + 3.0
+                sec_dir = config.CACHE_DIR if cache_on else work
+                sec_dir.mkdir(parents=True, exist_ok=True)
+                sec_mp4 = sec_dir / f"sec_{job.id}_{i}.mp4"
+                job.set("render", base, f"Downloading clip {i} of {len(picks)}...")
+                download_section(job, src_in, sec_start, sec_end, sec_mp4, tier)
+                clip_src = sec_mp4
+                clip_offset = sec_start
+                if not job.src_path:
+                    job.src_path = str(sec_mp4)
+                sec_scenes = scene_changes(job, sec_mp4) if o.get("layout") in ("center", "split2") else []
+                clip_render_opts = {
+                    **render_opts,
+                    "has_audio": render.has_audio(str(sec_mp4)),
+                    "scenes": sec_scenes,
+                }
+                if not (translate_to and translate_to != "English") and o.get("subs", True):
+                    try:
+                        _, sec_words, _ = transcribe(job, sec_mp4, tier, hw, glossary, model_name=whisper_name)
+                        if sec_words:
+                            clip_render_words = sec_words
+                            clip_offset_words = False
+                        else:
+                            clip_offset_words = True
+                    except Cancelled:
+                        raise
+                    except Exception:
+                        clip_offset_words = True
+                else:
+                    clip_offset_words = True
+                if clip_offset_words:
+                    clip_render_words = [
+                        {**w, "start": max(0.0, w["start"] - sec_start), "end": max(0.05, w["end"] - sec_start)}
+                        for w in clip_render_words
+                    ]
+
             job.set("render", base, f"Editing clip {i} of {len(picks)}...")
             out = folder / f"{i:02d}_{slug(m['title'])}.mp4"
-            clip_render_words = translated_words.get(i, words)
-            render.render_clip(str(src), str(out), c["start"], c["end"], clip_render_words, m["hook"], render_opts, tier, work, job,
+            r_start = max(0.0, float(c["start"]) - clip_offset)
+            r_end = max(r_start + 2.0, float(c["end"]) - clip_offset)
+            render.render_clip(str(clip_src), str(out), r_start, r_end, clip_render_words, m["hook"], clip_render_opts, tier, work, job,
                                on_progress=lambda f, i=i, base=base, span=span:
                                job.set("render", base + span * f, f"Editing clip {i} of {len(picks)}... {int(f * 100)}%"))
-            s0 = max(c["start"] - render.LEAD_IN, 0.0)
-            e0 = c["end"] + render.TAIL
+            s0 = max(r_start - render.LEAD_IN, 0.0)
+            e0 = r_end + render.TAIL
             clip_words = [w for w in clip_render_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
             clip_item = {
                 "file": out.relative_to(out_root).as_posix(),
@@ -567,7 +743,8 @@ def run_job(job):
                 "color": o.get("color", "auto"),
                 "translate_to": translate_to,
                 "caption_text": " ".join(w["word"].strip() for w in clip_words if w["word"].strip()),
-                "src_path": job.src_path,
+                "src_path": str(clip_src) if (cache_on or is_local) else "",
+                "src_offset": round(clip_offset, 3),
                 "transcript_cache_path": job.transcript_cache_path,
             }
             if "ai_score" in c:
@@ -639,17 +816,19 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
                   edited_text: str | None = None, words_override: list[dict] | None = None,
                   translate_to: str | None = None) -> dict:
     """Re-render one existing clip with updated trim/style/hook/captions, leaving other clips untouched."""
-    if not job.src_path or not Path(job.src_path).is_file():
-        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
-    tr = load_job_transcript(job)
     if idx < 0 or idx >= len(job.clips):
         raise IndexError("Clip index out of range")
+    clip = dict(job.clips[idx])
+    src_file = str(clip.get("src_path") or job.src_path or "")
+    src_off = float(clip.get("src_offset") or 0.0)
+    if not src_file or not Path(src_file).is_file():
+        raise FileNotFoundError("Source video was cleaned up. Re-download to edit.")
+    tr = load_job_transcript(job)
     if end - start < 2.0:
         raise ValueError("Clip must be at least 2 seconds long.")
 
     settings = config.load_settings()
     tier = hardware.TIERS.get(settings.get("tier") or "") or hardware.TIERS["lite"]
-    clip = dict(job.clips[idx])
     new_hook = clip["hook"] if hook is None else hook.strip()
     new_style = style or clip.get("style") or job.opts.get("style", "hormozi")
     new_layout = layout or clip.get("layout") or job.opts.get("layout", "fit")
@@ -675,28 +854,36 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
     else:
         render_words = words
 
+    if src_off > 0.0:
+        render_words = [
+            {**w, "start": max(0.0, w["start"] - src_off), "end": max(0.05, w["end"] - src_off)}
+            for w in render_words
+        ]
+
     work = config.WORK_DIR / f"re_{job.id}_{uuid.uuid4().hex[:6]}"
     work.mkdir(parents=True, exist_ok=True)
     target = Path(clip["path"])
     tmp_out = work / target.name
     try:
+        r_start = max(0.0, float(start) - src_off)
+        r_end = max(r_start + 2.0, float(end) - src_off)
         render_opts = {
             **job.opts,
             "style": new_style,
             "layout": new_layout,
             "color": new_color,
             "translate_to": new_translate,
-            "scenes": tr.get("scenes", []),
-            "has_audio": render.has_audio(job.src_path),
+            "scenes": tr.get("scenes", []) if src_off == 0.0 else scene_changes(job, Path(src_file)),
+            "has_audio": render.has_audio(src_file),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
         }
-        render.render_clip(job.src_path, str(tmp_out), start, end, render_words, new_hook, render_opts, tier, work)
+        render.render_clip(src_file, str(tmp_out), r_start, r_end, render_words, new_hook, render_opts, tier, work)
         os.replace(str(tmp_out), str(target))
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
-    s0 = max(start - render.LEAD_IN, 0.0)
-    e0 = end + render.TAIL
+    s0 = max(r_start - render.LEAD_IN, 0.0)
+    e0 = r_end + render.TAIL
     used_words = [w for w in render_words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
     clip.update({
         "start": round(float(start), 2),

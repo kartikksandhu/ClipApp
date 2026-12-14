@@ -26,11 +26,12 @@ WORK_DIR = APP_DIR / "work"
 CACHE_DIR = APP_DIR / "cache"
 MUSIC_DIR = APP_DIR / "music"
 LOG_DIR = APP_DIR / "logs"
+CUDA_LIBS_DIR = APP_DIR / "cuda_libs"
 SETTINGS_FILE = APP_DIR / "settings.json"
 
 
 def ensure_dirs() -> None:
-    for d in (APP_DIR, MODELS_DIR, WHISPER_DIR, BIN_DIR, WORK_DIR, CACHE_DIR, MUSIC_DIR, LOG_DIR):
+    for d in (APP_DIR, MODELS_DIR, WHISPER_DIR, BIN_DIR, WORK_DIR, CACHE_DIR, MUSIC_DIR, LOG_DIR, CUDA_LIBS_DIR):
         d.mkdir(parents=True, exist_ok=True)
 
 
@@ -91,6 +92,8 @@ DEFAULTS = {
     "cache_enabled": True,
     "cache_keep_days": 7,
     "ollama_model": "",
+    "whisper_model": "",
+    "fast_youtube_mode": True,
     "force_cpu_encode": False,
     "studio_prefs": {},
 }

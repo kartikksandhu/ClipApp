@@ -60,32 +60,75 @@ def translate_groups(tier, groups_text: list[str], target_lang: str,
     return out
 
 
+def _split_proportionally(translated: str, counts: list[int]) -> list[str]:
+    """Split a translated sentence across caption group slots proportionally to original word counts."""
+    words = translated.split()
+    n = len(counts)
+    if n <= 1 or not words:
+        return [translated.strip()] + [""] * max(0, n - 1)
+    total_orig = max(sum(counts), n)
+    out: list[str] = []
+    pos = 0
+    for idx, c in enumerate(counts):
+        if idx == n - 1:
+            part = words[pos:]
+        else:
+            remain_groups = n - idx - 1
+            max_take = max(1, len(words) - pos - remain_groups)
+            want = max(1, round(len(words) * (c / total_orig)))
+            take = min(want, max_take) if pos < len(words) else 0
+            part = words[pos:pos + take]
+            pos += len(part)
+        out.append(" ".join(part))
+    return out
+
+
 def translate_all_clips_words(words: list[dict], clip_spans: list[tuple[int, float, float]],
                               words_per_line: int, target_lang: str, tier,
                               cancelled=lambda: False, model_override: str | None = None) -> dict[int, list[dict]]:
-    """Batch caption groups from multiple clips into fewer Ollama calls while preserving each clip's timings."""
-    slots: list[tuple[int, float, float]] = []
-    texts: list[str] = []
+    """Translate full sentences for context across clips, then map back to caption group timings."""
     result: dict[int, list[dict]] = {key: [] for key, _, _ in clip_spans}
+    # Build sentence batches: [(key, [(gs, ge, word_count, orig_txt), ...])]
+    sentences: list[tuple[int, list[tuple[float, float, int, str]]]] = []
     for key, start, end in clip_spans:
         s0 = max(start - render.LEAD_IN, 0.0)
         e0 = end + render.TAIL
         clip_words = [w for w in words if w["start"] >= s0 - 0.01 and w["end"] <= e0 + 0.01]
         if not clip_words:
             continue
+        cur_sent: list[tuple[float, float, int, str]] = []
+        cur_words = 0
+        prev_end: float | None = None
         for g in render.make_groups(clip_words, words_per_line):
-            txt = " ".join(w["word"].strip() for w in g if w["word"].strip())
-            if txt:
-                g_start = float(g[0]["start"])
-                g_end = max(float(g[-1]["end"]), g_start + 0.08)
-                slots.append((key, g_start, g_end))
-                texts.append(txt)
-    if not texts:
+            toks = [w["word"].strip() for w in g if w["word"].strip()]
+            if not toks:
+                continue
+            txt = " ".join(toks)
+            gs = float(g[0]["start"])
+            ge = max(float(g[-1]["end"]), gs + 0.08)
+            if cur_sent and ((prev_end is not None and gs - prev_end > 1.0) or cur_words >= 24):
+                sentences.append((key, cur_sent))
+                cur_sent = []
+                cur_words = 0
+            cur_sent.append((gs, ge, len(toks), txt))
+            cur_words += len(toks)
+            prev_end = ge
+            if txt[-1:] in ".?!।":
+                sentences.append((key, cur_sent))
+                cur_sent = []
+                cur_words = 0
+        if cur_sent:
+            sentences.append((key, cur_sent))
+
+    if not sentences:
         return result
-    translated = translate_groups(tier, texts, target_lang, cancelled=cancelled, model_override=model_override)
-    for (key, gs, ge), txt in zip(slots, translated):
-        if txt.strip():
-            result[key].append({"word": txt, "start": gs, "end": ge, "is_group": True})
+    sent_texts = [" ".join(item[3] for item in grp) for _, grp in sentences]
+    translated_sents = translate_groups(tier, sent_texts, target_lang, cancelled=cancelled, model_override=model_override)
+    for (key, grp), tr_sent in zip(sentences, translated_sents):
+        pieces = _split_proportionally(tr_sent, [item[2] for item in grp])
+        for (gs, ge, _, orig_txt), piece in zip(grp, pieces):
+            final_txt = piece.strip() or orig_txt
+            result[key].append({"word": final_txt, "start": gs, "end": ge, "is_group": True})
     return result
 
 

@@ -1571,6 +1571,43 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
           </select>
           <div id="ollamaModelMsg" class="subtle hidden" style="font-size:11.5px;margin-top:5px;color:var(--ink-2)"></div>
         </div>
+        <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
+          <label class="field-lbl" for="selWhisperModel">
+            <span>Speech Recognition Model (Whisper)</span>
+            <button type="button" id="btnInstallWhisper" class="ghost hidden" style="min-height:20px;padding:0 6px;font-size:11px">Download</button>
+          </label>
+          <select id="selWhisperModel">
+            <option value="">Tier Default</option>
+          </select>
+          <div id="whisperProgressWrap" class="hidden" style="margin-top:6px">
+            <div class="progress-track"><div class="progress-fill" id="whisperBar"></div></div>
+            <div class="subtle num" id="whisperMsg" style="font-size:11px;margin-top:4px"></div>
+          </div>
+          <div id="whisperModelMsg" class="subtle" style="font-size:11.5px;margin-top:4px">Pick <b>large-v3-turbo</b> for best Hindi/Hinglish accuracy.</div>
+        </div>
+        <div id="cudaRow" class="hidden" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:12px">
+            <div>
+              <div style="font-size:12px;font-weight:500;color:var(--ink-2)">GPU Speech Acceleration (CUDA)</div>
+              <div class="subtle" id="cudaStatusText" style="font-size:11.5px;margin-top:2px">Checking GPU runtime…</div>
+            </div>
+            <button type="button" id="btnInstallCuda" class="hidden">Install (~600 MB)</button>
+          </div>
+          <div id="cudaProgressWrap" class="hidden" style="margin-top:6px">
+            <div class="progress-track"><div class="progress-fill" id="cudaBar"></div></div>
+            <div class="subtle num" id="cudaMsg" style="font-size:11px;margin-top:4px"></div>
+          </div>
+        </div>
+        <label class="toggle-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
+          <span class="toggle-text">
+            <span>Fast YouTube mode (captions first)</span>
+            <small>Pick moments from YouTube captions and download only selected clips</small>
+          </span>
+          <span class="switch">
+            <input type="checkbox" id="chkFastYt" checked>
+            <span class="switch-track"></span>
+          </span>
+        </label>
         <label class="toggle-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
           <span class="toggle-text">
             <span>Force CPU encoding (libx264)</span>
@@ -2637,7 +2674,10 @@ async function boot() {
   $('cacheInfo').textContent = `${SYS.cache_mb || 0} MB cached`;
   $('chkCacheEnabled').checked = SYS.cache_enabled !== false;
   $('cacheKeepDays').value = SYS.cache_keep_days || 7;
+  $('chkFastYt').checked = SYS.fast_youtube_mode !== false;
   $('chkForceCpu').checked = !!SYS.force_cpu_encode;
+  renderWhisperModels(SYS.whisper_models || []);
+  renderCudaStatus(SYS.cuda || {});
   $('resetPath').textContent = SYS.app_dir || '%LOCALAPPDATA%\\ClipApp';
   $('ver').textContent = 'ClipApp ' + SYS.version;
   renderMusicList(SYS.music_files || []);
@@ -3113,12 +3153,49 @@ async function refreshOllamaModels() {
   } catch (e) {}
 }
 
+async function refreshWhisperModels() {
+  try {
+    const res = await api('/api/whisper/status');
+    renderWhisperModels(res.models || []);
+  } catch (e) {}
+}
+
+function renderWhisperModels(list) {
+  const sel = $('selWhisperModel');
+  const saved = (SYS && SYS.whisper_model) || '';
+  const opts = ['<option value="">Tier Default</option>'];
+  (list || []).forEach(m => {
+    const mark = m.installed ? ' ✓' : '';
+    opts.push(`<option value="${esc(m.key)}" data-installed="${m.installed ? '1' : '0'}">${esc(m.label)}${mark}</option>`);
+  });
+  sel.innerHTML = opts.join('');
+  sel.value = saved;
+  const opt = sel.options[sel.selectedIndex];
+  const needsDl = !!(saved && opt && opt.dataset.installed !== '1');
+  show('btnInstallWhisper', needsDl);
+}
+
+function renderCudaStatus(c) {
+  const hasNv = !!(SYS && SYS.hardware && /nvidia|rtx|gtx|geforce/i.test(SYS.hardware.gpu_name || ''));
+  show('cudaRow', hasNv);
+  if (!hasNv) return;
+  if (c && c.installed) {
+    $('cudaStatusText').textContent = 'Ready (NVIDIA CUDA 12 enabled for Whisper).';
+    show('btnInstallCuda', false);
+  } else {
+    $('cudaStatusText').textContent = 'Optional: run Whisper 5×–10× faster on your NVIDIA GPU.';
+    show('btnInstallCuda', true);
+  }
+}
+
 /* Settings Sheet */
 $('btnSettings').onclick = () => {
   openSettings(true);
   api('/api/music').then(r => renderMusicList(r.files)).catch(() => {});
   api('/api/youtube/status').then(renderYoutubeStatus).catch(() => {});
   refreshOllamaModels();
+  refreshWhisperModels();
+  api('/api/cuda/status').then(renderCudaStatus).catch(() => {});
 };
 $('btnRefreshModels').onclick = refreshOllamaModels;
 $('selOllamaModel').onchange = async () => {
@@ -3129,6 +3206,80 @@ $('selOllamaModel').onchange = async () => {
     notify(val ? `AI model set to ${val}.` : 'Using Tier Default AI model.', 'ok');
   } catch (e) { notify(e.message, 'err'); }
 };
+$('selWhisperModel').onchange = async () => {
+  const val = $('selWhisperModel').value;
+  try {
+    await api('/api/settings', { whisper_model: val });
+    if (SYS) SYS.whisper_model = val;
+    const opt = $('selWhisperModel').options[$('selWhisperModel').selectedIndex];
+    show('btnInstallWhisper', !!(val && opt && opt.dataset.installed !== '1'));
+    notify(val ? `Speech model set to ${val}.` : 'Using Tier Default speech model.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+};
+$('btnInstallWhisper').onclick = async () => {
+  const val = $('selWhisperModel').value;
+  if (!val) return;
+  $('btnInstallWhisper').disabled = true;
+  show('whisperProgressWrap', true);
+  try {
+    await api('/api/whisper/install', { model: val });
+    const poll = setInterval(async () => {
+      try {
+        const res = await api('/api/whisper/status');
+        const st = res.install || {};
+        $('whisperBar').style.width = Math.round((st.progress || 0) * 100) + '%';
+        $('whisperMsg').textContent = st.message || '';
+        if (st.error) {
+          clearInterval(poll);
+          notify(st.error, 'err');
+          $('btnInstallWhisper').disabled = false;
+        } else if (!st.running && st.done) {
+          clearInterval(poll);
+          renderWhisperModels(res.models || []);
+          $('btnInstallWhisper').disabled = false;
+          show('whisperProgressWrap', false);
+          notify(`${val} downloaded and ready.`, 'ok');
+        }
+      } catch (e) {}
+    }, 600);
+  } catch (e) {
+    $('btnInstallWhisper').disabled = false;
+    notify(e.message, 'err');
+  }
+};
+$('btnInstallCuda').onclick = async () => {
+  $('btnInstallCuda').disabled = true;
+  show('cudaProgressWrap', true);
+  try {
+    await api('/api/cuda/install', {});
+    const poll = setInterval(async () => {
+      try {
+        const st = await api('/api/cuda/status');
+        $('cudaBar').style.width = Math.round((st.progress || 0) * 100) + '%';
+        $('cudaMsg').textContent = st.message || '';
+        if (st.error) {
+          clearInterval(poll);
+          notify(st.error, 'err');
+          $('btnInstallCuda').disabled = false;
+        } else if (!st.running && (st.done || st.installed)) {
+          clearInterval(poll);
+          renderCudaStatus(st);
+          show('cudaProgressWrap', false);
+          notify('GPU speech acceleration enabled!', 'ok');
+        }
+      } catch (e) {}
+    }, 700);
+  } catch (e) {
+    $('btnInstallCuda').disabled = false;
+    notify(e.message, 'err');
+  }
+};
+$('chkFastYt').addEventListener('change', async () => {
+  try {
+    await api('/api/settings', { fast_youtube_mode: $('chkFastYt').checked });
+    notify($('chkFastYt').checked ? 'Fast YouTube mode enabled.' : 'Fast YouTube mode disabled (full download).', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+});
 $('hdrTierBtn').onclick = () => $('btnSettings').click();
 $('btnCloseSettings').onclick = () => openSettings(false);
 $('btnBack').onclick = () => openSettings(false);

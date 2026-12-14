@@ -13,7 +13,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
-from . import config, hardware, models, ollama_mgr, pipeline, render, setup, tools, translate, youtube
+from . import config, cuda_mgr, hardware, models, ollama_mgr, pipeline, render, setup, tools, translate, youtube
 from .jobs import JobManager
 
 app = FastAPI(title="ClipApp")
@@ -63,8 +63,14 @@ class SettingsIn(BaseModel):
     cache_enabled: Optional[bool] = None
     cache_keep_days: Optional[int] = Field(None, ge=1, le=90)
     ollama_model: Optional[str] = Field(None, max_length=120)
+    whisper_model: Optional[str] = Field(None, max_length=64)
+    fast_youtube_mode: Optional[bool] = None
     force_cpu_encode: Optional[bool] = None
     studio_prefs: Optional[dict] = None
+
+
+class WhisperInstallIn(BaseModel):
+    model: str = Field(..., max_length=64)
 
 
 class ResetIn(BaseModel):
@@ -199,6 +205,11 @@ def system():
         cache_enabled=bool(s.get("cache_enabled", True)),
         cache_keep_days=int(s.get("cache_keep_days", 7)),
         ollama_model=str(s.get("ollama_model") or ""),
+        whisper_model=str(s.get("whisper_model") or ""),
+        whisper_models=models.list_models(),
+        whisper_install=models.WHISPER_STATE.snapshot(),
+        fast_youtube_mode=bool(s.get("fast_youtube_mode", True)),
+        cuda=cuda_mgr.CUDA_STATE.snapshot(),
         force_cpu_encode=bool(s.get("force_cpu_encode", False)),
         studio_prefs=s.get("studio_prefs") or {},
         music_dir=str(config.MUSIC_DIR),
@@ -251,6 +262,13 @@ def save_settings(body: SettingsIn):
         updates["cache_keep_days"] = body.cache_keep_days
     if body.ollama_model is not None:
         updates["ollama_model"] = body.ollama_model.strip()
+    if body.whisper_model is not None:
+        wm = body.whisper_model.strip()
+        if wm and wm not in models.REPOS:
+            raise HTTPException(400, f"Unknown Whisper model: {wm}")
+        updates["whisper_model"] = wm
+    if body.fast_youtube_mode is not None:
+        updates["fast_youtube_mode"] = body.fast_youtube_mode
     if body.force_cpu_encode is not None:
         updates["force_cpu_encode"] = body.force_cpu_encode
     if body.studio_prefs is not None:
@@ -261,6 +279,33 @@ def save_settings(body: SettingsIn):
 @app.get("/api/ollama/models")
 def list_ollama_models():
     return ollama_mgr.list_models()
+
+
+@app.get("/api/whisper/status")
+def whisper_status():
+    return {"models": models.list_models(), "install": models.WHISPER_STATE.snapshot()}
+
+
+@app.post("/api/whisper/install")
+def install_whisper_model(body: WhisperInstallIn):
+    wm = body.model.strip()
+    if wm not in models.REPOS:
+        raise HTTPException(400, f"Unknown Whisper model: {wm}")
+    if not models.WHISPER_STATE.start(wm):
+        raise HTTPException(409, "A speech model download is already running.")
+    return {"ok": True, "model": wm}
+
+
+@app.get("/api/cuda/status")
+def cuda_status():
+    return cuda_mgr.CUDA_STATE.snapshot()
+
+
+@app.post("/api/cuda/install")
+def install_cuda():
+    if not cuda_mgr.CUDA_STATE.start():
+        raise HTTPException(409, "GPU speech acceleration download is already running.")
+    return {"ok": True}
 
 
 def redact_diagnostics_text(text: str) -> str:
