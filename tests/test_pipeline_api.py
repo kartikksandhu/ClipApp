@@ -1102,3 +1102,78 @@ def test_fast_youtube_custom_rerender_cache_reset_diag_and_cuda_retry(monkeypatc
     m2 = pipeline._load_whisper(tmp_path, hardware.detect(), j2)
     assert m2.device == "cuda" and "GPU CUDA" in j2.runtime_flags
 
+
+def test_download_quality_and_fast_youtube_word_timing(monkeypatch, home, sample_video, tmp_path):
+    import shutil
+    import subprocess
+    from fastapi.testclient import TestClient
+    from app import config, hardware, ollama_mgr, pipeline, server
+    from app.jobs import Job
+
+    setup_ready("lite")
+    c = TestClient(server.app)
+
+    # 1) download_quality + fast_youtube_realign settings validation & persistence
+    sys_info = c.get("/api/system").json()
+    assert sys_info["download_quality"] == "1080" and sys_info["fast_youtube_realign"] is False
+    assert c.post("/api/settings", json={"download_quality": "invalid"}).status_code == 400
+    assert c.post("/api/settings", json={"download_quality": "1440", "fast_youtube_realign": True}).status_code == 200
+    assert c.get("/api/system").json()["download_quality"] == "1440"
+    assert "-S" in pipeline._download_format_args({"download_quality": "1440"}, hardware.TIERS["lite"])
+    fmt_1440 = pipeline._download_format_args({"download_quality": "1440"}, hardware.TIERS["lite"])
+    assert "bv*[height<=1440]+ba/b[height<=1440]/b" in fmt_1440 and "vcodec:h264" not in " ".join(fmt_1440)
+    fmt_best = pipeline._download_format_args({"download_quality": "best"}, hardware.TIERS["lite"])
+    assert "bv*+ba/b" in fmt_best
+    assert c.post("/api/settings", json={"download_quality": "1080", "fast_youtube_realign": False}).status_code == 200
+
+    # 2) parse_json3_captions with real tOffsetMs skips per-clip Whisper unless fast_youtube_realign=True
+    j3_timed = tmp_path / "timed.en.json3"
+    j3_timed.write_text(json.dumps({
+        "events": [
+            {"tStartMs": 1000, "dDurationMs": 4000, "segs": [
+                {"utf8": "One", "tOffsetMs": 0},
+                {"utf8": "two", "tOffsetMs": 600},
+                {"utf8": "three", "tOffsetMs": 1200},
+                {"utf8": "four.", "tOffsetMs": 1800},
+            ]},
+            {"tStartMs": 5000, "dDurationMs": 4000, "segs": [
+                {"utf8": "Five", "tOffsetMs": 0},
+                {"utf8": "six", "tOffsetMs": 700},
+                {"utf8": "seven", "tOffsetMs": 1400},
+                {"utf8": "eight.", "tOffsetMs": 2100},
+            ]},
+            {"tStartMs": 10000, "dDurationMs": 5000, "segs": [{"utf8": "More", "tOffsetMs": 0}, {"utf8": "words", "tOffsetMs": 800}]},
+            {"tStartMs": 15000, "dDurationMs": 5000, "segs": [{"utf8": "Keep", "tOffsetMs": 0}, {"utf8": "talking", "tOffsetMs": 900}]},
+            {"tStartMs": 20000, "dDurationMs": 5000, "segs": [{"utf8": "Almost", "tOffsetMs": 0}, {"utf8": "done.", "tOffsetMs": 900}]},
+        ]
+    }), encoding="utf-8")
+    p_segs, p_words, p_dur = pipeline.parse_json3_captions(j3_timed)
+    assert pipeline._words_have_timing(p_words, 0.0, 26.0) is True
+
+    whisper_calls = []
+    monkeypatch.setattr(pipeline, "download", lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Full download ran unexpectedly")))
+    monkeypatch.setattr(pipeline, "_fetch_youtube_subs", lambda job, url, wd: (p_segs, p_words, p_dur))
+    monkeypatch.setattr(pipeline.picker, "pick_clips", lambda *a, **kw: [{"start": 1.0, "end": 18.0, "score": 8.0}])
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: None)
+    monkeypatch.setattr(pipeline, "download_section", lambda job, url, s, e, out, t, **kw: shutil.copy2(sample_video, out) or out)
+    monkeypatch.setattr(pipeline, "transcribe", lambda *a, **kw: (whisper_calls.append(True), ([], [], 0.0))[1])
+
+    j_skip = Job("https://www.youtube.com/watch?v=timed123", {"clips": 1, "min_len": 10, "max_len": 30, "subs": True})
+    j_skip.title = "Timed Skip Whisper"
+    pipeline.run_job(j_skip)
+    assert j_skip.status == "done" and len(whisper_calls) == 0
+
+    # Enabling fast_youtube_realign forces per-clip Whisper even when tOffsetMs exists
+    c.post("/api/settings", json={"fast_youtube_realign": True})
+    j_force = Job("https://www.youtube.com/watch?v=timed123", {"clips": 1, "min_len": 10, "max_len": 30, "subs": True})
+    j_force.title = "Timed Force Whisper"
+    pipeline.run_job(j_force)
+    assert len(whisper_calls) == 1
+
+    # 3) _fetch_youtube_subs logs reason on timeout instead of failing silently
+    monkeypatch.undo()
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired("yt-dlp", 45)))
+    j_to = Job("https://www.youtube.com/watch?v=slow123", {})
+    assert pipeline._fetch_youtube_subs(j_to, j_to.source, tmp_path) is None
+    assert any("timed out" in line.lower() for line in j_to.logs)
+

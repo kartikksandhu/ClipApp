@@ -15,7 +15,7 @@ No accounts, no subscription, no cloud uploads. Your videos never leave your com
   <sub>Sample output: 3-second hook banner, active-word captions, emphasis highlights, top progress bar, and blurred 9:16 fill.</sub>
 </p>
 
-> **Version v0.5.0 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
+> **Version v0.5.1 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
 
 ---
 
@@ -121,7 +121,8 @@ Open the **Transcript** tab to search spoken lines, click any start and end segm
 </p>
 
 - **Custom Local AI & Speech Models:** Switch **Local AI Model (Ollama)** or **Speech Recognition Model (Whisper)** (including `medium` and `large-v3-turbo` for Hindi/Hinglish) independently from **Tier Default** in **Settings**.
-- **Fast YouTube Mode (Default On):** Fetches existing YouTube captions first to pick moments in seconds, then downloads only the selected clip sections (`--download-sections`) instead of the entire video.
+- **Fast YouTube Mode (Default On):** Fetches existing YouTube captions first to pick moments in seconds, then downloads only the selected clip sections (`--download-sections`) instead of the entire video. When YouTube captions already contain per-word timestamps, ClipApp reuses them and skips per-clip Whisper alignment unless **Re-align Fast YouTube captions with Whisper** is enabled in Settings.
+- **Download Quality:** Choose `720p`, `1080p` (default), `1440p`, or `Best available` in **Settings** without forcing H.264 over sharper VP9/AV1 YouTube streams.
 - **GPU Speech Acceleration (NVIDIA):** Optional one-click **Install (~600 MB)** in **Settings → Local Model Tier** downloads CUDA 12 runtime libraries into `%LOCALAPPDATA%\ClipApp\cuda_libs` to run `faster-whisper` on your NVIDIA GPU without bloating the installer.
 - **Hardware Encoding:** Automatically probes and uses `h264_nvenc`, `h264_qsv`, or `h264_amf` at 1080×1920 when available (with automatic `libx264` CPU fallback, or toggle **Force CPU encoding**).
 - **Redacted Diagnostics:** Click **Diagnostics…** in Settings to inspect a redacted system/log summary (usernames, URL queries, and OAuth secrets stripped) before copying, or open the logs folder directly.

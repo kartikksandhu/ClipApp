@@ -1610,6 +1610,28 @@ textarea.meta-input{resize:vertical;min-height:66px;line-height:1.45}
             <span class="switch-track"></span>
           </span>
         </label>
+        <label class="toggle-row" style="margin-top:8px">
+          <span class="toggle-text">
+            <span>Re-align Fast YouTube captions with Whisper</span>
+            <small>Off = skip Whisper whenever YouTube provides per-word timestamps</small>
+          </span>
+          <span class="switch">
+            <input type="checkbox" id="chkFastRealign">
+            <span class="switch-track"></span>
+          </span>
+        </label>
+        <div class="field-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep);display:flex;align-items:center;justify-content:space-between;gap:12px">
+          <div class="toggle-text">
+            <span>Download quality</span>
+            <small>1080p default · 1440p/Best gives sharper vertical crops</small>
+          </div>
+          <select id="selDlQuality" style="width:170px">
+            <option value="720">720p (Faster)</option>
+            <option value="1080">1080p (Default)</option>
+            <option value="1440">1440p (Crisp crop)</option>
+            <option value="best">Best available</option>
+          </select>
+        </div>
         <label class="toggle-row" style="margin-top:10px;padding-top:10px;border-top:1px solid var(--sep)">
           <span class="toggle-text">
             <span>Force CPU encoding (libx264)</span>
@@ -2685,6 +2707,8 @@ async function boot() {
   $('chkCacheEnabled').checked = SYS.cache_enabled !== false;
   $('cacheKeepDays').value = SYS.cache_keep_days || 7;
   $('chkFastYt').checked = SYS.fast_youtube_mode !== false;
+  $('chkFastRealign').checked = !!SYS.fast_youtube_realign;
+  $('selDlQuality').value = SYS.download_quality || '1080';
   $('chkForceCpu').checked = !!SYS.force_cpu_encode;
   renderWhisperModels(SYS.whisper_models || []);
   renderCudaStatus(SYS.cuda || {});
@@ -3292,6 +3316,19 @@ $('chkFastYt').addEventListener('change', async () => {
   try {
     await api('/api/settings', { fast_youtube_mode: $('chkFastYt').checked });
     notify($('chkFastYt').checked ? 'Fast YouTube mode enabled.' : 'Fast YouTube mode disabled (full download).', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+});
+$('chkFastRealign').addEventListener('change', async () => {
+  try {
+    await api('/api/settings', { fast_youtube_realign: $('chkFastRealign').checked });
+    notify($('chkFastRealign').checked ? 'Will always re-align Fast YouTube clips with Whisper.' : 'Will reuse YouTube word timing when available.', 'ok');
+  } catch (e) { notify(e.message, 'err'); }
+});
+$('selDlQuality').addEventListener('change', async () => {
+  try {
+    const dq = $('selDlQuality').value;
+    await api('/api/settings', { download_quality: dq });
+    notify('Download quality set to ' + (dq === 'best' ? 'Best available' : dq + 'p') + '.', 'ok');
   } catch (e) { notify(e.message, 'err'); }
 });
 $('hdrTierBtn').onclick = () => $('btnSettings').click();

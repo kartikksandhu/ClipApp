@@ -65,6 +65,8 @@ class SettingsIn(BaseModel):
     ollama_model: Optional[str] = Field(None, max_length=120)
     whisper_model: Optional[str] = Field(None, max_length=64)
     fast_youtube_mode: Optional[bool] = None
+    fast_youtube_realign: Optional[bool] = None
+    download_quality: Optional[str] = None
     force_cpu_encode: Optional[bool] = None
     studio_prefs: Optional[dict] = None
 
@@ -209,6 +211,8 @@ def system():
         whisper_models=models.list_models(),
         whisper_install=models.WHISPER_STATE.snapshot(),
         fast_youtube_mode=bool(s.get("fast_youtube_mode", True)),
+        fast_youtube_realign=bool(s.get("fast_youtube_realign", False)),
+        download_quality=str(s.get("download_quality") or "1080"),
         cuda=cuda_mgr.CUDA_STATE.snapshot(),
         force_cpu_encode=bool(s.get("force_cpu_encode", False)),
         studio_prefs=s.get("studio_prefs") or {},
@@ -269,6 +273,13 @@ def save_settings(body: SettingsIn):
         updates["whisper_model"] = wm
     if body.fast_youtube_mode is not None:
         updates["fast_youtube_mode"] = body.fast_youtube_mode
+    if body.fast_youtube_realign is not None:
+        updates["fast_youtube_realign"] = body.fast_youtube_realign
+    if body.download_quality is not None:
+        dq = body.download_quality.strip().lower()
+        if dq not in ("720", "1080", "1440", "best"):
+            raise HTTPException(400, f"Unsupported download quality: {body.download_quality}")
+        updates["download_quality"] = dq
     if body.force_cpu_encode is not None:
         updates["force_cpu_encode"] = body.force_cpu_encode
     if body.studio_prefs is not None:

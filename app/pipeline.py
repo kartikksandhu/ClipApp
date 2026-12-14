@@ -131,6 +131,46 @@ def parse_json3_captions(path: Path) -> tuple[list[dict], list[dict], float]:
     return segs, words, max_t
 
 
+def _words_have_timing(words: list[dict], start: float, end: float) -> bool:
+    """Return True when caption words in [start, end] carry distinct per-word timestamps (not flat line timestamps)."""
+    win = [w for w in words if float(w.get("end", 0.0)) >= start and float(w.get("start", 0.0)) <= end]
+    if len(win) < 4:
+        return False
+    step_pairs = sum(1 for a, b in zip(win, win[1:]) if float(b.get("start", 0.0)) > float(a.get("start", 0.0)) + 0.02)
+    return step_pairs / max(len(win) - 1, 1) >= 0.5
+
+
+def _download_format_args(settings: dict | None = None, tier=None) -> list[str]:
+    """Build yt-dlp format + sort args respecting download_quality without forcing lower-bitrate H.264."""
+    q = str((settings or config.load_settings()).get("download_quality") or "1080").strip().lower()
+    if q == "best":
+        return ["-f", "bv*+ba/b", "-S", "res,acodec:aac"]
+    try:
+        h = int(q)
+    except ValueError:
+        h = int(getattr(tier, "max_height", 1080) or 1080)
+    return ["-f", f"bv*[height<={h}]+ba/b[height<={h}]/b", "-S", f"res:{h},acodec:aac"]
+
+
+def _maybe_align_section_words(job, sec_mp4: Path, base_words: list[dict], start: float, end: float,
+                               tier, hw, settings: dict, glossary: str, whisper_name: str) -> tuple[list[dict], bool]:
+    """Skip Whisper alignment on a fast section slice when YouTube json3 already provides per-word timestamps."""
+    realign = bool(settings.get("fast_youtube_realign", False))
+    if not realign and _words_have_timing(base_words, start, end):
+        if hasattr(job, "log"):
+            job.log("Using YouTube word timing for clip (skipping Whisper alignment)")
+        return base_words, False
+    try:
+        _, sec_words, _ = transcribe(job, sec_mp4, tier, hw, glossary, model_name=whisper_name)
+        if sec_words:
+            return sec_words, True
+    except Cancelled:
+        raise
+    except Exception:
+        pass
+    return base_words, False
+
+
 def _fetch_youtube_subs(job, url: str, workdir: Path) -> tuple[list[dict], list[dict], float] | None:
     """Quickly fetch existing/auto YouTube json3 captions without downloading the video."""
     import subprocess
@@ -139,7 +179,7 @@ def _fetch_youtube_subs(job, url: str, workdir: Path) -> tuple[list[dict], list[
         tools.ensure_ytdlp(), "--skip-download", "--no-playlist", "--no-warnings",
         *tools.ytdlp_js_args(),
         "--write-sub", "--write-auto-sub", "--sub-format", "json3",
-        "--sub-langs", "en,hi,es,fr,pt,en-US,en-GB,hi-orig",
+        "--sub-langs", "en.*,en,hi.*,hi,es.*,fr.*,pt.*,de.*,id.*,ar.*,ja.*,ko.*",
         "--print", "TITLE %(title)s", "--print", "UPLOADER %(uploader)s",
         "-o", sub_tmpl, url,
     ]
@@ -157,21 +197,29 @@ def _fetch_youtube_subs(job, url: str, workdir: Path) -> tuple[list[dict], list[
             if len(segs) >= 5 and dur >= 15.0:
                 job.log(f"Fetched YouTube captions ({len(segs)} lines, skipping full download)")
                 return segs, words, dur
-    except Exception:
-        pass
+        if files:
+            job.log("YouTube captions were too short/incomplete; falling back to full download + Whisper")
+        else:
+            err_tail = " ".join((r.stderr or "").strip().splitlines()[-1:])[:140]
+            why = f" ({err_tail})" if err_tail and r.returncode != 0 else ""
+            job.log(f"No matching YouTube captions found{why}; falling back to full download + Whisper")
+    except subprocess.TimeoutExpired:
+        job.log("YouTube caption lookup timed out; falling back to full download + Whisper")
+    except Exception as exc:
+        job.log(f"YouTube caption lookup failed ({type(exc).__name__}); falling back to full download + Whisper")
     return None
 
 
-def download_section(job, url: str, start: float, end: float, out_path: Path, tier) -> Path:
+def download_section(job, url: str, start: float, end: float, out_path: Path, tier,
+                     settings: dict | None = None) -> Path:
     """Download only a [start, end] clip slice using yt-dlp --download-sections."""
-    h = tier.max_height
     sec_arg = f"*{_fmt_hhmmss(start)}-{_fmt_hhmmss(end)}"
     tmp_tmpl = str(out_path.with_suffix(".%(ext)s"))
     cmd = [
         tools.ensure_ytdlp(), "--no-playlist", "--newline", "--no-colors",
         *tools.ytdlp_js_args(),
         "--download-sections", sec_arg,
-        "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b", "-S", "vcodec:h264,acodec:aac",
+        *_download_format_args(settings, tier),
         "--merge-output-format", "mp4", "--ffmpeg-location", str(Path(tools.find_ffmpeg()).parent),
         "-o", tmp_tmpl, url,
     ]
@@ -186,14 +234,13 @@ def download_section(job, url: str, start: float, end: float, out_path: Path, ti
     return out_path
 
 
-def download(job, url: str, workdir: Path, tier) -> Path:
-    h = tier.max_height
+def download(job, url: str, workdir: Path, tier, settings: dict | None = None) -> Path:
     ansi_re = re.compile(r"\x1b\[[0-9;]*m")
 
     def attempt():
         cmd = [tools.ensure_ytdlp(), "--no-playlist", "--newline", "--no-colors",
                *tools.ytdlp_js_args(),
-               "-f", f"bv*[height<={h}]+ba/b[height<={h}]/b", "-S", "vcodec:h264,acodec:aac",
+               *_download_format_args(settings, tier),
                "--merge-output-format", "mp4", "--ffmpeg-location", str(Path(tools.find_ffmpeg()).parent),
                "--progress-template", "download:PCT %(progress._percent_str)s",
                "--print", "before_dl:TITLE %(title)s", "--print", "before_dl:UPLOADER %(uploader)s", "--no-simulate",
@@ -522,17 +569,20 @@ def run_job(job):
             cached_mp4, cached_info = _url_cache_paths(src_in)
             has_cached_vid = cache_on and cached_mp4.exists() and cached_mp4.stat().st_size > 0
             is_yt = bool(re.match(r"^https?://(www\.|m\.)?(youtube\.com|youtu\.be)/", src_in, re.I))
-            if bool(settings.get("fast_youtube_mode", True)) and is_yt and not has_cached_vid and whisper_task == "transcribe":
-                job.set("download", 0.06, "Fetching YouTube captions (fast mode)...")
-                fast_subs = _fetch_youtube_subs(job, src_in, work)
-                if fast_subs is not None:
-                    segs, words, duration = fast_subs
-                    fast_mode = True
-                    job.fast_mode = True
-                    if hasattr(job, "add_flag"):
-                        job.add_flag("Fast YouTube")
-                    job.src_path = ""
-                    job.set("analyze", 0.56, "Using YouTube captions (skipping full download)")
+            if bool(settings.get("fast_youtube_mode", True)) and is_yt and not has_cached_vid:
+                if whisper_task != "transcribe":
+                    job.log("Translate to English selected — downloading full video for Whisper translation")
+                else:
+                    job.set("download", 0.06, "Fetching YouTube captions (fast mode)...")
+                    fast_subs = _fetch_youtube_subs(job, src_in, work)
+                    if fast_subs is not None:
+                        segs, words, duration = fast_subs
+                        fast_mode = True
+                        job.fast_mode = True
+                        if hasattr(job, "add_flag"):
+                            job.add_flag("Fast YouTube")
+                        job.src_path = ""
+                        job.set("analyze", 0.56, "Using YouTube captions (skipping full download)")
 
             if not fast_mode:
                 if cache_on:
@@ -728,17 +778,11 @@ def run_job(job):
                     "scenes": sec_scenes,
                 }
                 if not (translate_to and translate_to != "English") and o.get("subs", True):
-                    try:
-                        _, sec_words, _ = transcribe(job, sec_mp4, tier, hw, glossary, model_name=whisper_name)
-                        if sec_words:
-                            clip_render_words = sec_words
-                            clip_offset_words = False
-                        else:
-                            clip_offset_words = True
-                    except Cancelled:
-                        raise
-                    except Exception:
-                        clip_offset_words = True
+                    clip_render_words, aligned = _maybe_align_section_words(
+                        job, sec_mp4, clip_render_words, float(c["start"]), float(c["end"]),
+                        tier, hw, settings, glossary, whisper_name,
+                    )
+                    clip_offset_words = not aligned
                 else:
                     clip_offset_words = True
                 if clip_offset_words:
@@ -924,18 +968,11 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
             else:
                 render_words = words
         elif need_sec and job.opts.get("subs", True):
-            render_words = words
-            try:
-                hw = hardware.detect()
-                wname = models.effective_whisper(tier, settings)
-                _, sec_words, _ = transcribe(job, Path(src_file), tier, hw, str(job.opts.get("glossary", "")), model_name=wname)
-                if sec_words:
-                    render_words = sec_words
-                    words_already_offset = True
-            except Cancelled:
-                raise
-            except Exception:
-                pass
+            render_words, words_already_offset = _maybe_align_section_words(
+                job, Path(src_file), words, float(start), float(end),
+                tier, hardware.detect(), settings, str(job.opts.get("glossary", "")),
+                models.effective_whisper(tier, settings),
+            )
         else:
             render_words = words
 
@@ -1075,17 +1112,11 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
             src_offset = sec_s
             clip_scenes = scene_changes(job, sec_mp4) if job.opts.get("layout") in ("center", "split2") else []
             if not (translate_to and translate_to != "English") and job.opts.get("subs", True):
-                try:
-                    hw = hardware.detect()
-                    wname = models.effective_whisper(tier, settings)
-                    _, sec_words, _ = transcribe(job, sec_mp4, tier, hw, str(job.opts.get("glossary", "")), model_name=wname)
-                    if sec_words:
-                        render_words = sec_words
-                        words_already_offset = True
-                except Cancelled:
-                    raise
-                except Exception:
-                    pass
+                render_words, words_already_offset = _maybe_align_section_words(
+                    job, sec_mp4, render_words, float(start), float(end),
+                    tier, hardware.detect(), settings, str(job.opts.get("glossary", "")),
+                    models.effective_whisper(tier, settings),
+                )
 
         if src_offset > 0.0 and not words_already_offset:
             render_words = [

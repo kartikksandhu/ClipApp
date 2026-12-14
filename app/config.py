@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 APP_NAME = "ClipApp"
-VERSION = "0.5.0"
+VERSION = "0.5.1"
 
 
 def _app_dir() -> Path:
@@ -94,6 +94,8 @@ DEFAULTS = {
     "ollama_model": "",
     "whisper_model": "",
     "fast_youtube_mode": True,
+    "fast_youtube_realign": False,
+    "download_quality": "1080",
     "force_cpu_encode": False,
     "studio_prefs": {},
 }
