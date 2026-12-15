@@ -2,6 +2,7 @@
 import difflib
 import gc
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -453,7 +454,18 @@ def transcribe(job, src: Path, tier, hw, glossary: str = "", task: str = "transc
     return out, words, total
 
 
-def loudness(job, src: Path):
+def _call_compat(fn, *args, **kwargs):
+    """Pass only keyword arguments accepted by `fn`, preserving compatibility with 2-arg stubs."""
+    try:
+        sig = inspect.signature(fn)
+        accepts_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+        filtered = kwargs if accepts_kw else {k: v for k, v in kwargs.items() if k in sig.parameters}
+    except (TypeError, ValueError):
+        filtered = {}
+    return fn(*args, **filtered)
+
+
+def loudness(job, src: Path, duration: float = 0.0, progress=None):
     """Per-second loudness of the audio as z-scores."""
     import subprocess
 
@@ -464,6 +476,7 @@ def loudness(job, src: Path):
     p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **tools.popen_kwargs())
     job.proc = p
     rms, buf, sec = [], b"", 16000  # 8000 samples * 2 bytes
+    last_pct = -1
     try:
         while True:
             chunk = p.stdout.read(sec * 60)
@@ -475,6 +488,12 @@ def loudness(job, src: Path):
                 arr = np.frombuffer(buf[: n * sec], dtype=np.int16).astype(np.float32).reshape(n, -1)
                 rms.extend(np.sqrt((arr ** 2).mean(axis=1)).tolist())
                 buf = buf[n * sec:]
+                if progress is not None and duration > 0:
+                    frac = min(len(rms) / duration, 1.0)
+                    pct = int(frac * 100)
+                    if pct != last_pct:
+                        last_pct = pct
+                        progress(frac)
             job.check()
         p.wait()
     finally:
@@ -484,16 +503,50 @@ def loudness(job, src: Path):
     return picker.normalise_energy(rms)
 
 
-def scene_changes(job, src: Path) -> list[float]:
-    """Detect visual scene cut timestamps (seconds) using ffmpeg."""
+def scene_changes(
+    job,
+    src: Path,
+    start: float | None = None,
+    end: float | None = None,
+    duration: float | None = None,
+    progress=None,
+) -> list[float]:
+    """Detect visual scene cut timestamps (seconds) using ffmpeg, optionally over [start, end]."""
+    s0 = max(float(start), 0.0) if start is not None else 0.0
+    e0 = float(end) if end is not None else None
+    if e0 is not None and e0 <= s0:
+        return []
+
+    span = (e0 - s0) if e0 is not None else max(float(duration or 0.0) - s0, 0.0)
+    cmd = [tools.find_ffmpeg(), "-hide_banner", "-nostats", "-progress", "pipe:1"]
+    if start is not None and s0 > 0:
+        cmd += ["-ss", f"{s0:.2f}"]
+    if e0 is not None:
+        cmd += ["-t", f"{e0 - s0:.2f}"]
+    cmd += [
+        "-an", "-i", str(src),
+        "-filter_complex", "fps=2,scale=160:-1,split[a][b];[a]select='gt(scene,0.35)',showinfo,nullsink",
+        "-map", "[b]", "-f", "null", "-",
+    ]
+
     pts = []
-    cmd = [tools.find_ffmpeg(), "-hide_banner", "-an", "-i", str(src), "-vf",
-           "fps=2,scale=160:-1,select='gt(scene,0.35)',showinfo", "-f", "null", "-"]
+    last_pct = -1
 
     def on_line(line):
+        nonlocal last_pct
+        if progress is not None and span > 0 and line.startswith("out_time_ms="):
+            try:
+                frac = min(max(int(line.split("=", 1)[1]) / 1e6 / span, 0.0), 1.0)
+                pct = int(frac * 100)
+                if pct != last_pct:
+                    last_pct = pct
+                    progress(frac)
+            except (ValueError, ZeroDivisionError):
+                pass
+            return
         for m in re.findall(r"pts_time:([\d.]+)", line):
             try:
-                pts.append(round(float(m), 1))
+                pts.append(round(s0 + float(m), 1))
             except ValueError:
                 pass
 
@@ -504,6 +557,18 @@ def scene_changes(job, src: Path) -> list[float]:
     except Exception:
         return []
     return sorted(set(pts))
+
+
+def _scenes_for_clip(job, src: Path, layout: str, r_start: float, r_end: float,
+                     cached_scenes=None, progress=None) -> list[float]:
+    """Return scene cuts inside a clip's render window for face-tracked/split layouts."""
+    if layout not in ("center", "split2"):
+        return []
+    if cached_scenes:
+        return list(cached_scenes)
+    s0 = max(float(r_start) - render.LEAD_IN, 0.0)
+    e0 = max(s0 + 1.0, float(r_end) + render.TAIL)
+    return _call_compat(scene_changes, job, src, start=s0, end=e0, duration=e0 - s0, progress=progress)
 
 
 def _url_cache_paths(url: str) -> tuple[Path, Path]:
@@ -649,18 +714,20 @@ def run_job(job):
                 raise RuntimeError("No speech was found in this video.")
             job.check()
 
-            job.set("analyze", 0.56, "Measuring loudness & scene cuts...")
             energy = getattr(job, "_energy", None)
             if not energy:
+                job.set("analyze", 0.56, "Measuring audio loudness...")
                 try:
-                    energy = loudness(job, src)
+                    energy = _call_compat(
+                        loudness, job, src, duration=duration,
+                        progress=lambda f: job.set("analyze", 0.56 + 0.03 * f, f"Measuring audio loudness... {int(f * 100)}%"),
+                    )
                 except Cancelled:
                     raise
                 except Exception:
                     energy = []
             job.check()
-            scenes = scene_changes(job, src)
-            job.check()
+            scenes = []
         if not segs:
             raise RuntimeError("No speech was found in this video.")
 
@@ -771,7 +838,14 @@ def run_job(job):
                 download_section(job, src_in, sec_start, sec_end, sec_mp4, tier)
                 clip_src = sec_mp4
                 clip_offset = sec_start
-                sec_scenes = scene_changes(job, sec_mp4) if o.get("layout") in ("center", "split2") else []
+                sec_scenes = _scenes_for_clip(
+                    job, sec_mp4, str(o.get("layout", "fit")),
+                    max(0.0, float(c["start"]) - sec_start),
+                    max(2.0, float(c["end"]) - sec_start),
+                    progress=lambda f, i=i, base=base: job.set(
+                        "render", base, f"Detecting scene cuts for clip {i} of {len(picks)}... {int(f * 100)}%"
+                    ),
+                )
                 clip_render_opts = {
                     **render_opts,
                     "has_audio": render.has_audio(str(sec_mp4)),
@@ -791,10 +865,19 @@ def run_job(job):
                         for w in clip_render_words
                     ]
 
-            job.set("render", base, f"Editing clip {i} of {len(picks)}...")
-            out = folder / f"{i:02d}_{slug(m['title'])}.mp4"
             r_start = max(0.0, float(c["start"]) - clip_offset)
             r_end = max(r_start + 2.0, float(c["end"]) - clip_offset)
+            if not fast_mode:
+                clip_scenes = _scenes_for_clip(
+                    job, clip_src, str(o.get("layout", "fit")), r_start, r_end,
+                    cached_scenes=scenes,
+                    progress=lambda f, i=i, base=base: job.set(
+                        "render", base, f"Detecting scene cuts for clip {i} of {len(picks)}... {int(f * 100)}%"
+                    ),
+                )
+                clip_render_opts = {**clip_render_opts, "scenes": clip_scenes}
+            job.set("render", base, f"Editing clip {i} of {len(picks)}...")
+            out = folder / f"{i:02d}_{slug(m['title'])}.mp4"
             render.render_clip(str(clip_src), str(out), r_start, r_end, clip_render_words, m["hook"], clip_render_opts, tier, work, job,
                                on_progress=lambda f, i=i, base=base, span=span:
                                job.set("render", base + span * f, f"Editing clip {i} of {len(picks)}... {int(f * 100)}%"))
@@ -984,13 +1067,17 @@ def rerender_clip(job, idx: int, start: float, end: float, hook: str | None = No
 
         r_start = max(0.0, float(start) - src_off)
         r_end = max(r_start + 2.0, float(end) - src_off)
+        clip_scenes = _scenes_for_clip(
+            job, Path(src_file), new_layout, r_start, r_end,
+            cached_scenes=(tr.get("scenes", []) if src_off == 0.0 else None),
+        )
         render_opts = {
             **job.opts,
             "style": new_style,
             "layout": new_layout,
             "color": new_color,
             "translate_to": new_translate,
-            "scenes": tr.get("scenes", []) if src_off == 0.0 else scene_changes(job, Path(src_file)),
+            "scenes": clip_scenes,
             "has_audio": render.has_audio(src_file),
             "force_cpu_encode": bool(settings.get("force_cpu_encode", False)),
         }
@@ -1099,9 +1186,8 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
     src_file = full_src if has_full else ""
     src_offset = 0.0
     try:
-        if has_full:
-            clip_scenes = tr.get("scenes", [])
-        else:
+        cached_sc = tr.get("scenes", []) if has_full else None
+        if not has_full:
             sec_s = max(float(start) - 3.0, 0.0)
             sec_e = float(end) + 3.0
             sec_dir = config.CACHE_DIR if cache_on else work
@@ -1110,7 +1196,6 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
             download_section(job, job.source, sec_s, sec_e, sec_mp4, tier)
             src_file = str(sec_mp4)
             src_offset = sec_s
-            clip_scenes = scene_changes(job, sec_mp4) if job.opts.get("layout") in ("center", "split2") else []
             if not (translate_to and translate_to != "English") and job.opts.get("subs", True):
                 render_words, words_already_offset = _maybe_align_section_words(
                     job, sec_mp4, render_words, float(start), float(end),
@@ -1126,6 +1211,10 @@ def create_custom_clip(job, start: float, end: float, title: str = "", hook: str
 
         r_start = max(0.0, float(start) - src_offset)
         r_end = max(r_start + 2.0, float(end) - src_offset)
+        clip_scenes = _scenes_for_clip(
+            job, Path(src_file), str(job.opts.get("layout", "fit")), r_start, r_end,
+            cached_scenes=cached_sc,
+        )
         render_opts = {
             **job.opts,
             "scenes": clip_scenes,

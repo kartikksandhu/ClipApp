@@ -15,7 +15,7 @@ No accounts, no subscription, no cloud uploads. Your videos never leave your com
   <sub>Sample output: 3-second hook banner, active-word captions, emphasis highlights, top progress bar, and blurred 9:16 fill.</sub>
 </p>
 
-> **Version v0.5.1 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
+> **Version v0.5.2 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
 
 ---
 
@@ -162,7 +162,7 @@ powershell -ExecutionPolicy Bypass -File build\build.ps1
 
 ## Copyright & Licenses
 
-Copyright © 2026 Kartik Sandhu. All Rights Reserved.
-This repository and its source code are proprietary. No permission is granted to copy, modify, distribute, reproduce, or commercially exploit this software without prior written permission from the copyright owner.
+Copyright © 2026 Kartik Sandhu.
+ClipApp is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for full terms.
 
 ClipApp bundles or downloads FFmpeg, yt-dlp, faster-whisper, Whisper models, Ollama, Qwen models, Montserrat, and Noto Sans Devanagari under their respective licenses. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

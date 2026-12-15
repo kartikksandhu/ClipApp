@@ -1177,3 +1177,58 @@ def test_download_quality_and_fast_youtube_word_timing(monkeypatch, home, sample
     assert pipeline._fetch_youtube_subs(j_to, j_to.source, tmp_path) is None
     assert any("timed out" in line.lower() for line in j_to.logs)
 
+
+def test_scene_changes_ranged_progress_and_deferred_per_clip(monkeypatch, sample_video, tmp_path):
+    import subprocess
+    from app import ollama_mgr, pipeline, tools
+    from app.jobs import Job
+
+    # 1) Ranged scene_changes detects only cuts inside [start, end], offsets pts by start, and reports progress
+    cut_vid = tmp_path / "cuts.mp4"
+    ff = tools.find_ffmpeg()
+    subprocess.run([
+        ff, "-y",
+        "-f", "lavfi", "-i", "color=c=black:s=320x240:d=2:r=10",
+        "-f", "lavfi", "-i", "color=c=white:s=320x240:d=4:r=10",
+        "-f", "lavfi", "-i", "color=c=blue:s=320x240:d=4:r=10",
+        "-filter_complex", "[0:v][1:v][2:v]concat=n=3:v=1:a=0[v]",
+        "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(cut_vid),
+    ], check=True, capture_output=True)
+
+    ticks = []
+    job = Job(str(cut_vid), {})
+    cuts = pipeline.scene_changes(job, cut_vid, start=4.0, end=8.0, duration=4.0, progress=ticks.append)
+    assert any(5.4 <= t <= 6.6 for t in cuts), f"expected cut near 6.0s, got {cuts}"
+    assert all(4.0 <= t <= 8.0 for t in cuts), f"expected cuts only inside [4.0, 8.0], got {cuts}"
+    assert ticks and ticks[-1] == 1.0 and all(0.0 <= x <= 1.0 for x in ticks)
+
+    # 2) run_job skips scene_changes for layout='fit' and scopes it per-clip for layout='center'
+    setup_ready()
+    monkeypatch.setattr(pipeline, "transcribe", lambda j, src, t, hw, g="": (
+        [{"start": 1.0, "end": 18.0, "text": "Hello world clip"}],
+        [{"word": "Hello", "start": 1.0, "end": 1.5}, {"word": "world", "start": 1.6, "end": 2.0}],
+        30.0,
+    ))
+    monkeypatch.setattr(pipeline, "loudness", lambda j, src: [0.5] * 30)
+    monkeypatch.setattr(pipeline.picker, "pick_clips", lambda *a, **kw: [{"start": 2.0, "end": 16.0, "score": 8.5}])
+    monkeypatch.setattr(ollama_mgr, "effective_llm", lambda t, s=None: None)
+
+    seen_calls = []
+
+    def spy_scene_changes(j, src, start=None, end=None, duration=None, progress=None):
+        seen_calls.append((start, end))
+        return []
+
+    monkeypatch.setattr(pipeline, "scene_changes", spy_scene_changes)
+
+    j_fit = Job(str(sample_video), {"clips": 1, "min_len": 10, "max_len": 30, "layout": "fit", "subs": False})
+    pipeline.run_job(j_fit)
+    assert j_fit.status == "done" and seen_calls == []
+
+    j_center = Job(str(sample_video), {"clips": 1, "min_len": 10, "max_len": 30, "layout": "center", "subs": False})
+    pipeline.run_job(j_center)
+    assert j_center.status == "done" and len(seen_calls) == 1
+    assert seen_calls[0][0] is not None and seen_calls[0][1] is not None
+    assert seen_calls[0][0] >= 0.0 and seen_calls[0][1] < 20.0
+
+

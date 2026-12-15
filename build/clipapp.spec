@@ -16,7 +16,9 @@ hidden += ["uvicorn.logging", "uvicorn.loops.auto", "uvicorn.protocols.http.auto
            "webview.platforms.edgechromium", "googleapiclient.discovery", "google_auth_oauthlib.flow"]
 datas += [(os.path.join(root, "app", "ui"), os.path.join("app", "ui")),
           (os.path.join(root, "assets"), "assets"),  # includes fonts and assets/models/face_detection_yunet_2023mar.onnx
-          (os.path.join(root, "tools"), "tools")]
+          (os.path.join(root, "tools"), "tools"),
+          (os.path.join(root, "LICENSE"), "."),
+          (os.path.join(root, "THIRD_PARTY_NOTICES.md"), ".")]
 
 a = Analysis([os.path.join(root, "run_clipapp.py")], pathex=[root], binaries=binaries, datas=datas,
              hiddenimports=hidden, excludes=["tkinter", "matplotlib", "pytest"])
