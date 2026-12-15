@@ -15,7 +15,7 @@ No accounts, no subscription, no cloud uploads. Your videos never leave your com
   <sub>Sample output: 3-second hook banner, active-word captions, emphasis highlights, top progress bar, and blurred 9:16 fill.</sub>
 </p>
 
-> **Version v0.5.2 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
+> **Website:** [kartikksandhu.github.io/ClipApp](https://kartikksandhu.github.io/ClipApp/) · **Version v0.5.2 (Beta)** · Windows 10/11 (64-bit) · Found a bug? Report it in [Issues](../../issues).
 
 ---
 
