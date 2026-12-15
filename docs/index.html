@@ -1,0 +1,867 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ClipApp — Local AI Video Clipper for Windows</title>
+<meta name="description" content="Turn long videos into ready-to-post 9:16 vertical clips with word-by-word captions, AI hooks, face tracking, and local translation — 100% offline on your PC.">
+<link rel="icon" type="image/png" href="logo.png">
+<style>
+:root{
+  --bg:#111214;
+  --surface:#1B1C20;
+  --surface-2:#25272C;
+  --surface-3:#2F3137;
+  --stage-bg:#0B0C0E;
+  --ink:#F4F4F6;
+  --ink-2:#A8ACB7;
+  --ink-3:#8E93A0;
+  --sep:rgba(255,255,255,.10);
+  --sep-strong:rgba(255,255,255,.20);
+  --accent:#0A84FF;
+  --accent-fill:#0974E3;
+  --accent-fill-hover:#1682F0;
+  --accent-tint:rgba(10,132,255,.14);
+  --accent-ink:#FFFFFF;
+  --ok:#32D74B;
+  --ok-bg:rgba(50,215,75,.14);
+  --warn:#FFD60A;
+  --warn-bg:rgba(255,214,10,.12);
+  --glass:rgba(27,28,32,.76);
+  --glass-border:rgba(255,255,255,.14);
+  --shadow-sheet:0 24px 64px rgba(0,0,0,.55),0 0 0 1px var(--sep-strong);
+  --shadow-card:0 12px 32px rgba(0,0,0,.35),0 0 0 1px var(--sep);
+  --radius-xl:18px;
+  --radius-lg:14px;
+  --radius-md:10px;
+  --radius-sm:8px;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;
+  --mono:"SF Mono",ui-monospace,"Cascadia Code",Consolas,monospace;
+  color-scheme:dark;
+}
+@media (prefers-color-scheme: light){
+  :root{
+    --bg:#F2F2F5;
+    --surface:#FFFFFF;
+    --surface-2:#F5F5F7;
+    --surface-3:#E6E6EC;
+    --stage-bg:#E8E8ED;
+    --ink:#1C1C1E;
+    --ink-2:#545760;
+    --ink-3:#63666F;
+    --sep:rgba(0,0,0,.09);
+    --sep-strong:rgba(0,0,0,.18);
+    --accent:#0071E3;
+    --accent-fill:#0071E3;
+    --accent-fill-hover:#0066CC;
+    --accent-tint:rgba(0,113,227,.10);
+    --accent-ink:#FFFFFF;
+    --ok:#167A40;
+    --ok-bg:rgba(22,122,64,.10);
+    --warn:#8A5A00;
+    --warn-bg:rgba(154,103,0,.10);
+    --glass:rgba(255,255,255,.82);
+    --glass-border:rgba(0,0,0,.10);
+    --shadow-sheet:0 24px 64px rgba(0,0,0,.16),0 0 0 1px var(--sep);
+    --shadow-card:0 8px 24px rgba(0,0,0,.07),0 0 0 1px var(--sep);
+    color-scheme:light;
+  }
+}
+@media (prefers-contrast: more){
+  :root{
+    --sep:rgba(255,255,255,.28);
+    --sep-strong:rgba(255,255,255,.45);
+    --glass-border:rgba(255,255,255,.45);
+  }
+  @media (prefers-color-scheme: light){
+    :root{
+      --sep:rgba(0,0,0,.28);
+      --sep-strong:rgba(0,0,0,.45);
+      --glass-border:rgba(0,0,0,.40);
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce){
+  :root{--glass:var(--surface);}
+}
+
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion: reduce){
+  html{scroll-behavior:auto}
+  *,*::before,*::after{transition:none !important;animation:none !important}
+}
+
+body{
+  margin:0;
+  font-family:var(--font);
+  font-size:15px;
+  line-height:1.55;
+  color:var(--ink);
+  background:var(--bg);
+  -webkit-font-smoothing:antialiased;
+}
+img{display:block;max-width:100%;height:auto}
+a{color:inherit}
+
+.visually-hidden:where(:not(:focus-within,:active)){
+  position:absolute !important;
+  clip-path:inset(50%) !important;
+  overflow:hidden !important;
+  width:1px !important;
+  height:1px !important;
+  margin:-1px !important;
+  padding:0 !important;
+  border:0 !important;
+  white-space:nowrap !important;
+}
+.skip-link{
+  position:fixed;inset-block-start:12px;inset-inline-start:12px;z-index:200;
+  padding:10px 16px;border-radius:var(--radius-sm);
+  background:var(--accent-fill);color:var(--accent-ink);
+  font-weight:600;text-decoration:none;
+}
+
+:focus-visible{
+  outline:2px solid var(--accent);
+  outline-offset:2px;
+}
+
+.wrap{
+  max-inline-size:1120px;
+  margin-inline:auto;
+  padding-inline:clamp(16px,4vw,32px);
+}
+
+/* Functional Layer: Liquid Glass sticky navigation */
+.site-header{
+  position:sticky;inset-block-start:0;z-index:100;
+  background:var(--glass);
+  -webkit-backdrop-filter:blur(24px) saturate(1.4);
+  backdrop-filter:blur(24px) saturate(1.4);
+  border-block-end:1px solid var(--glass-border);
+}
+.nav-inner{
+  display:flex;align-items:center;justify-content:space-between;gap:16px;
+  min-block-size:60px;
+}
+.brand{
+  display:inline-flex;align-items:center;gap:10px;
+  text-decoration:none;font-weight:700;font-size:16px;letter-spacing:-.015em;
+  min-block-size:36px;
+}
+.brand img{width:28px;height:28px;border-radius:7px}
+.nav-links{
+  display:flex;align-items:center;gap:6px;
+  list-style:none;margin:0;padding:0;
+}
+.nav-links a{
+  display:inline-flex;align-items:center;min-block-size:36px;padding:6px 12px;
+  border-radius:var(--radius-sm);text-decoration:none;font-size:14px;font-weight:500;
+  color:var(--ink-2);transition:color .15s,background .15s;
+}
+.nav-links a:hover{color:var(--ink);background:var(--surface-2)}
+.nav-actions{display:flex;align-items:center;gap:8px}
+
+/* Buttons */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:8px;
+  min-block-size:38px;padding:8px 16px;border-radius:999px;
+  font-family:inherit;font-size:14px;font-weight:600;text-decoration:none;
+  border:1px solid var(--sep-strong);background:var(--surface-2);color:var(--ink);
+  cursor:pointer;transition:background .15s,border-color .15s,transform .12s;
+  white-space:nowrap;
+}
+.btn:hover{background:var(--surface-3)}
+.btn:active{transform:scale(.98)}
+.btn-lg{min-block-size:44px;padding:10px 22px;font-size:15px}
+.btn-primary{
+  background:var(--accent-fill);border-color:transparent;color:var(--accent-ink);
+}
+.btn-primary:hover{background:var(--accent-fill-hover)}
+
+@media (max-width:760px){
+  .nav-links{display:none}
+}
+
+/* Hero */
+.hero{
+  padding-block:clamp(44px,7vw,84px) clamp(32px,5vw,56px);
+}
+.hero-grid{
+  display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr);
+  gap:clamp(24px,4vw,48px);align-items:center;
+}
+@media (max-width:920px){
+  .hero-grid{grid-template-columns:1fr}
+}
+.eyebrow-pill{
+  display:inline-flex;align-items:center;gap:8px;
+  padding:5px 12px;border-radius:999px;
+  background:var(--surface);border:1px solid var(--sep-strong);
+  font-size:12.5px;font-weight:600;color:var(--ink-2);
+  margin-block-end:18px;
+}
+.dot-ok{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block}
+h1{
+  margin:0 0 16px;
+  font-size:clamp(32px,4.8vw,52px);
+  line-height:1.08;letter-spacing:-.03em;font-weight:750;
+}
+.lead{
+  margin:0 0 26px;font-size:clamp(16px,1.8vw,18.5px);line-height:1.55;
+  color:var(--ink-2);max-inline-size:52ch;
+}
+.cta-row{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-block-end:22px}
+.trust-list{
+  display:flex;flex-wrap:wrap;gap:10px 18px;
+  list-style:none;margin:0;padding:0;font-size:13px;color:var(--ink-2);
+}
+.trust-list li{display:inline-flex;align-items:center;gap:6px}
+.trust-list li::before{content:"✓";color:var(--ok);font-weight:700}
+
+.hero-stage{
+  position:relative;
+  background:var(--stage-bg);border:1px solid var(--sep-strong);
+  border-radius:var(--radius-xl);padding:14px;
+  box-shadow:var(--shadow-sheet);
+}
+.hero-frame{
+  border-radius:var(--radius-md);overflow:hidden;border:1px solid var(--sep);
+  aspect-ratio:16 / 10;background:var(--surface);
+}
+.hero-frame img{width:100%;height:100%;object-fit:cover;object-position:top left}
+.hero-float{
+  position:absolute;inset-inline-end:-10px;inset-block-end:-18px;
+  width:clamp(120px,24%,175px);
+  border-radius:14px;overflow:hidden;
+  border:2px solid var(--sep-strong);box-shadow:var(--shadow-sheet);
+  background:var(--stage-bg);
+}
+@media (max-width:640px){
+  .hero-float{display:none}
+}
+
+/* Sections */
+.section{padding-block:clamp(40px,6vw,72px)}
+.section-head{max-inline-size:66ch;margin-block-end:28px}
+.section-head h2{
+  margin:0 0 8px;font-size:clamp(24px,3.2vw,34px);
+  line-height:1.15;letter-spacing:-.025em;font-weight:700;
+}
+.section-head p{margin:0;color:var(--ink-2);font-size:15.5px}
+
+/* Workflow Tabs */
+.tabs-shell{
+  background:var(--surface);border:1px solid var(--sep);
+  border-radius:var(--radius-xl);box-shadow:var(--shadow-card);overflow:hidden;
+}
+.tablist{
+  display:flex;gap:4px;overflow-x:auto;scrollbar-width:none;
+  padding:8px 16px 0;border-block-end:1px solid var(--sep);
+  background:var(--surface-2);
+}
+.tablist::-webkit-scrollbar{display:none}
+.tablist button{
+  position:relative;flex:none;
+  min-block-size:44px;padding:10px 14px;
+  background:transparent;border:0;color:var(--ink-2);
+  font-family:inherit;font-size:14px;font-weight:600;cursor:pointer;
+  white-space:nowrap;border-radius:var(--radius-sm) var(--radius-sm) 0 0;
+}
+.tablist button:hover{color:var(--ink)}
+.tablist button[aria-selected="true"]{color:var(--accent)}
+.tablist button[aria-selected="true"]::after{
+  content:"";position:absolute;inset:auto 10px 0;
+  border-block-end:3px solid var(--accent);border-radius:2px;
+}
+.tabpanel-inner{padding:clamp(16px,3vw,28px)}
+.panel-grid{
+  display:grid;grid-template-columns:minmax(0,1.45fr) minmax(0,.85fr);
+  gap:24px;align-items:center;
+}
+@media (max-width:860px){
+  .panel-grid{grid-template-columns:1fr}
+}
+.shot-box{
+  border-radius:var(--radius-md);overflow:hidden;
+  border:1px solid var(--sep-strong);background:var(--stage-bg);
+}
+.panel-copy h3{margin:0 0 8px;font-size:20px;letter-spacing:-.015em}
+.panel-copy p{margin:0 0 14px;color:var(--ink-2)}
+.panel-copy ul{
+  margin:0;padding-inline-start:18px;color:var(--ink-2);
+  display:grid;gap:8px;font-size:14px;
+}
+.pair-shots{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:600px){
+  .pair-shots{grid-template-columns:1fr}
+}
+
+/* Feature Bento Grid */
+.bento{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(270px,1fr));
+  gap:16px;
+}
+.card{
+  background:var(--surface);border:1px solid var(--sep);
+  border-radius:var(--radius-lg);padding:22px;
+  box-shadow:var(--shadow-card);
+  display:flex;flex-direction:column;gap:8px;
+}
+.card-tag{
+  display:inline-flex;align-self:flex-start;
+  padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:600;
+  background:var(--accent-tint);color:var(--accent);
+}
+.card h3{margin:2px 0 0;font-size:17px;letter-spacing:-.01em}
+.card p{margin:0;color:var(--ink-2);font-size:14px}
+
+/* Responsive Tables */
+.table-wrap{
+  container-type:inline-size;
+  background:var(--surface);border:1px solid var(--sep);
+  border-radius:var(--radius-lg);overflow:auto;
+  box-shadow:var(--shadow-card);
+}
+table{width:100%;border-collapse:separate;border-spacing:0;text-align:left;font-size:14px}
+caption{
+  padding:14px 18px;text-align:left;font-weight:600;font-size:15px;
+  border-block-end:1px solid var(--sep);background:var(--surface-2);
+}
+thead th{
+  padding:12px 18px;font-size:12px;text-transform:uppercase;letter-spacing:.04em;
+  color:var(--ink-2);border-block-end:1px solid var(--sep);background:var(--surface-2);
+}
+tbody th,tbody td{
+  padding:13px 18px;border-block-end:1px solid var(--sep);vertical-align:top;
+}
+tbody tr:last-child th,tbody tr:last-child td{border-block-end:0}
+tbody th{font-weight:600;color:var(--ink)}
+td{color:var(--ink-2)}
+td strong{color:var(--ink)}
+.col-good{color:var(--ok);font-weight:600}
+
+@container (width < 620px){
+  table,thead,tbody,tr,th,td{display:block}
+  thead{display:none}
+  tbody tr{padding:12px 16px;border-block-end:1px solid var(--sep)}
+  tbody tr:last-child{border-block-end:0}
+  tbody th,tbody td{padding:5px 0;border:0}
+  tbody th{font-size:15.5px;margin-block-end:4px}
+  td::before{
+    content:attr(data-label) ": ";
+    font-weight:600;color:var(--ink);
+  }
+}
+
+/* Verify Download Box */
+.dl-card{
+  background:var(--surface);border:1px solid var(--sep-strong);
+  border-radius:var(--radius-xl);padding:clamp(22px,4vw,34px);
+  box-shadow:var(--shadow-sheet);
+  display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.95fr);
+  gap:24px;align-items:center;
+}
+@media (max-width:860px){
+  .dl-card{grid-template-columns:1fr}
+}
+.hash-box{
+  background:var(--stage-bg);border:1px solid var(--sep-strong);
+  border-radius:var(--radius-md);padding:14px 16px;
+}
+.hash-row{
+  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  margin-block-end:8px;
+}
+.hash-label{font-size:12px;font-weight:600;color:var(--ink-2)}
+.copy-btn{
+  min-block-size:32px;padding:4px 12px;border-radius:var(--radius-sm);
+  border:1px solid var(--sep-strong);background:var(--surface-2);color:var(--ink);
+  font-family:inherit;font-size:12.5px;font-weight:600;cursor:pointer;
+}
+.copy-btn:hover{background:var(--surface-3)}
+pre{
+  margin:0;overflow-x:auto;font-family:var(--mono);font-size:12.5px;
+  line-height:1.5;color:var(--ink);
+}
+
+/* Accessible FAQ Accordion (heading outside button, never inside summary) */
+.faq-list{display:grid;gap:10px}
+.faq-item{
+  background:var(--surface);border:1px solid var(--sep);
+  border-radius:var(--radius-md);overflow:hidden;
+}
+.faq-head{margin:0;font-size:16px}
+.faq-trigger{
+  width:100%;min-block-size:48px;padding:14px 18px;
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  background:transparent;border:0;color:var(--ink);
+  font-family:inherit;font-size:15.5px;font-weight:600;text-align:left;cursor:pointer;
+}
+.faq-trigger:hover{background:var(--surface-2)}
+.faq-icon{flex:none;color:var(--ink-2);font-weight:400;font-size:18px;line-height:1}
+.faq-panel{padding:0 18px 16px;color:var(--ink-2);font-size:14.5px}
+.faq-panel p{margin:6px 0 0}
+.faq-panel code{font-family:var(--mono);font-size:13px;background:var(--surface-2);padding:2px 6px;border-radius:4px}
+
+footer{
+  border-block-start:1px solid var(--sep);
+  padding-block:28px 40px;color:var(--ink-2);font-size:13.5px;
+}
+.foot-inner{
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;
+}
+.foot-links{display:flex;flex-wrap:wrap;gap:16px}
+.foot-links a{text-decoration:none;color:var(--ink-2)}
+.foot-links a:hover{color:var(--ink)}
+</style>
+</head>
+<body>
+<a href="#main-content" class="skip-link visually-hidden">Skip to content</a>
+
+<header class="site-header">
+  <div class="wrap nav-inner">
+    <a href="#" class="brand">
+      <img src="logo.png" alt="" width="28" height="28">
+      <span>ClipApp</span>
+    </a>
+    <nav aria-label="Primary">
+      <ul class="nav-links">
+        <li><a href="#workflow">Workflow</a></li>
+        <li><a href="#features">Features</a></li>
+        <li><a href="#compare">Local vs Cloud</a></li>
+        <li><a href="#tiers">Hardware Tiers</a></li>
+        <li><a href="#faq">FAQ</a></li>
+      </ul>
+    </nav>
+    <div class="nav-actions">
+      <a class="btn" href="https://github.com/kartikksandhu/ClipApp" target="_blank" rel="noopener">GitHub</a>
+      <a class="btn btn-primary" href="https://github.com/kartikksandhu/ClipApp/releases/latest" target="_blank" rel="noopener">Download</a>
+    </div>
+  </div>
+</header>
+
+<main id="main-content" tabindex="-1">
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow-pill">
+          <span class="dot-ok" aria-hidden="true"></span>
+          <span>Free &amp; Open Download · v0.5.1 · Windows 10/11</span>
+        </div>
+        <h1>Turn long videos into vertical clips — 100% locally on your PC.</h1>
+        <p class="lead">
+          Paste a YouTube or Kick link, drop a local video file, or queue a playlist. ClipApp transcribes speech, scores the best moments with local AI, crops to 9:16 with face tracking, burns in word-by-word captions and hooks, and writes ready-to-upload YouTube metadata.
+        </p>
+        <div class="cta-row">
+          <a class="btn btn-primary btn-lg" href="https://github.com/kartikksandhu/ClipApp/releases/latest" target="_blank" rel="noopener">Download Latest Release</a>
+          <a class="btn btn-lg" href="#verify">Verify SHA256 Checksum</a>
+        </div>
+        <ul class="trust-list">
+          <li>Zero monthly subscription</li>
+          <li>No cloud video uploads</li>
+          <li>Exports .mp4 + synced .srt</li>
+          <li>Runs on CPU or NVIDIA GPU</li>
+        </ul>
+      </div>
+
+      <div class="hero-stage">
+        <div class="hero-frame">
+          <img src="home.png" alt="ClipApp Studio showing 9:16 framing presets, caption styles, and live frame preview">
+        </div>
+        <div class="hero-float" aria-hidden="true">
+          <img src="example-clip.png" alt="">
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="workflow" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Inspect every stage before and after rendering</h2>
+        <p>Built as a single focused desktop workspace — from framing and safe zones to AI clip scores, transcript clipping, and one-click re-renders.</p>
+      </div>
+
+      <div class="tabs-shell">
+        <div class="tablist" role="tablist" aria-label="ClipApp workflow">
+          <button type="button" role="tab" id="tab-studio" aria-selected="true">Studio &amp; Safe Zones</button>
+          <button type="button" role="tab" id="tab-clips" aria-selected="false">AI Clips &amp; Re-editor</button>
+          <button type="button" role="tab" id="tab-transcript" aria-selected="false">Search &amp; Clip</button>
+          <button type="button" role="tab" id="tab-setup" aria-selected="false">Setup &amp; Settings</button>
+        </div>
+
+        <div id="panel-studio" role="tabpanel" aria-labelledby="tab-studio">
+          <div class="tabpanel-inner panel-grid">
+            <div class="pair-shots">
+              <div class="shot-box"><img src="home.png" alt="ClipApp Studio workspace and live 9:16 preview"></div>
+              <div class="shot-box"><img src="safe-zones.png" alt="Safe Zones overlay showing Shorts, TikTok, and Reels button margins"></div>
+            </div>
+            <div class="panel-copy">
+              <h3>Frame 9:16 clips with live Safe Zones</h3>
+              <p>Preview your hook banner, subtitle placement, color grade, and camera framing before starting a render.</p>
+              <ul>
+                <li>Toggle <strong>Safe Zones</strong> to keep hooks and captions clear of Shorts, TikTok, and Reels UI buttons.</li>
+                <li>Choose 1–20 clips, custom min/max duration, Moment Focus prompt, and AI strictness score.</li>
+                <li>Remembers your Studio layout, caption style, and preferences automatically.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-clips" role="tabpanel" aria-labelledby="tab-clips" hidden>
+          <div class="tabpanel-inner panel-grid">
+            <div class="shot-box"><img src="clips.png" alt="Clips inspector showing AI score breakdown, metadata editor, and re-editor"></div>
+            <div class="panel-copy">
+              <h3>4-axis AI scoring, metadata &amp; fast re-edits</h3>
+              <p>Every clip is scored on <strong>Hook</strong>, <strong>Payoff</strong>, <strong>Standalone</strong>, and <strong>Emotion</strong> with auto-generated YouTube titles, descriptions, and tags.</p>
+              <ul>
+                <li>Nudge start/end by <code>-1s</code> / <code>+1s</code>, tweak caption text, change style or layout, and re-render only that clip.</li>
+                <li>Includes synced <code>.srt</code> sidecar files next to every <code>.mp4</code> (even with dead-air trimming enabled).</li>
+                <li>Upload or schedule directly to your YouTube channel via local Desktop OAuth.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-transcript" role="tabpanel" aria-labelledby="tab-transcript" hidden>
+          <div class="tabpanel-inner panel-grid">
+            <div class="shot-box"><img src="transcript.png" alt="Transcript tab with search box, timestamped lines, and Create Clip from Selection"></div>
+            <div class="panel-copy">
+              <h3>Find any quote and clip it directly</h3>
+              <p>Search spoken words across the full transcript, click a start and end segment, and turn any moment into a vertical clip.</p>
+              <ul>
+                <li>Works in both full-download jobs and <strong>Fast YouTube</strong> mode (downloads just that section on demand).</li>
+                <li>Generates title, hook, description, and tags for manual clips automatically.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+
+        <div id="panel-setup" role="tabpanel" aria-labelledby="tab-setup" hidden>
+          <div class="tabpanel-inner panel-grid">
+            <div class="pair-shots">
+              <div class="shot-box"><img src="setup.png" alt="First-run hardware detection and tier recommendation screen"></div>
+              <div class="shot-box"><img src="settings.png" alt="Settings sheet with model pickers, cache controls, YouTube OAuth guide, and diagnostics"></div>
+            </div>
+            <div class="panel-copy">
+              <h3>Automatic hardware setup &amp; full control</h3>
+              <p>ClipApp checks your RAM, CPU, NVIDIA GPU, and disk space on first launch to recommend a local tier — then lets you customize everything.</p>
+              <ul>
+                <li>Swap Whisper (<code>tiny</code> through <code>large-v3-turbo</code>) and Ollama models independently.</li>
+                <li>One-click optional NVIDIA CUDA 12 speech acceleration pack (~600 MB).</li>
+                <li>Redacted <strong>Diagnostics</strong> report and clean one-click reset.</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Everything you need for high-retention Shorts</h2>
+        <p>Designed to avoid slow cloud queues, monthly minute caps, and external SaaS lock-in.</p>
+      </div>
+      <div class="bento">
+        <article class="card">
+          <span class="card-tag">Speed</span>
+          <h3>Fast YouTube Mode</h3>
+          <p>Reads existing YouTube <code>json3</code> captions first, picks clips in seconds, and downloads only the selected clip slices (<code>--download-sections</code>). Reuses YouTube word timings automatically when present.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Framing</span>
+          <h3>5 Vertical Layouts &amp; YuNet Tracking</h3>
+          <p><strong>Full Video</strong>, <strong>Facecam Split</strong>, <strong>Center Crop</strong>, <strong>Zoom Focus</strong>, and opt-in <strong>2-Speaker Split</strong> with scene-aware YuNet face tracking and Haar fallback.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Captions</span>
+          <h3>6 Styles + Synced .srt Sidecars</h3>
+          <p>Bold Impact, Neon Pill, Retention Red, Clean Editorial, Cinema Warm, and Podcast Box — with keyword highlighting, top progress bar, dead-air trimming, and matching <code>.srt</code> export.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Languages</span>
+          <h3>Local Translation (Hindi &amp; Hinglish)</h3>
+          <p>Keep original language, translate cleanly to English via Whisper, or translate captions locally via Ollama into Spanish, Hindi (bundled <code>Noto Sans Devanagari</code>), Hinglish, French, or Portuguese.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Audio &amp; Quality</span>
+          <h3>1080p+ Downloads &amp; Sidechain Music</h3>
+          <p>Pick <code>720p</code>, <code>1080p</code> (default), <code>1440p</code>, or <code>Best</code> without H.264 lockouts. Voice cleanup, loudness leveling, punch-in zooms, whoosh SFX, and music ducked under speech.</p>
+        </article>
+        <article class="card">
+          <span class="card-tag">Workflow</span>
+          <h3>Batch Queue &amp; Direct YouTube Upload</h3>
+          <p>Paste multiple URLs or playlists (up to 10 items with confirmation), run hardware-accelerated NVENC/QSV/AMF encoding, and upload or schedule Shorts via local Desktop OAuth.</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="compare" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Why run ClipApp locally?</h2>
+        <p>Same automated clipping workflow without handing over your footage or paying every month.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="cmp-caption">
+        <table>
+          <caption id="cmp-caption">ClipApp vs. Cloud Subscription Clippers</caption>
+          <thead>
+            <tr>
+              <th scope="col">Capability</th>
+              <th scope="col">ClipApp (Local Desktop)</th>
+              <th scope="col">Typical Cloud Clipper</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Cost</th>
+              <td data-label="ClipApp" class="col-good">Free, open desktop release</td>
+              <td data-label="Cloud Clipper">$15 – $40+ / month</td>
+            </tr>
+            <tr>
+              <th scope="row">Processing Limits</th>
+              <td data-label="ClipApp"><strong>Unlimited</strong> (runs on your CPU/GPU)</td>
+              <td data-label="Cloud Clipper">Monthly minute &amp; export caps</td>
+            </tr>
+            <tr>
+              <th scope="row">Privacy</th>
+              <td data-label="ClipApp">Source video &amp; OAuth tokens never leave your PC</td>
+              <td data-label="Cloud Clipper">Uploaded to third-party servers</td>
+            </tr>
+            <tr>
+              <th scope="row">AI &amp; Speech Models</th>
+              <td data-label="ClipApp">Choose Whisper (up to <code>large-v3-turbo</code>) &amp; any local Ollama model</td>
+              <td data-label="Cloud Clipper">Fixed black-box models</td>
+            </tr>
+            <tr>
+              <th scope="row">Subtitle Sidecars &amp; Re-edits</th>
+              <td data-label="ClipApp">Includes <code>.srt</code> export, single-clip re-editor &amp; transcript clipping</td>
+              <td data-label="Cloud Clipper">Often gated behind Pro tiers</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="tiers" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Hardware tiers tuned for your PC</h2>
+        <p>ClipApp detects your hardware on launch and chooses the right balance — or lets you mix and match models anytime in Settings.</p>
+      </div>
+      <div class="table-wrap" tabindex="0" role="region" aria-labelledby="tiers-caption">
+        <table>
+          <caption id="tiers-caption">Local Model Tiers</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tier</th>
+              <th scope="col">Target Hardware</th>
+              <th scope="col">Default Speech</th>
+              <th scope="col">Default Local AI</th>
+              <th scope="col">Approx. Download</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Lite</th>
+              <td data-label="Target Hardware">Older PCs (&lt; 6 GB RAM)</td>
+              <td data-label="Speech">Whisper <code>tiny</code></td>
+              <td data-label="Local AI">Heuristic (no Ollama required)</td>
+              <td data-label="Approx. Download">~80 MB</td>
+            </tr>
+            <tr>
+              <th scope="row">Basic</th>
+              <td data-label="Target Hardware">Everyday laptops (~8 GB RAM)</td>
+              <td data-label="Speech">Whisper <code>base</code></td>
+              <td data-label="Local AI">Qwen 3.5 <code>2B</code></td>
+              <td data-label="Approx. Download">~1.9 GB</td>
+            </tr>
+            <tr>
+              <th scope="row">Standard</th>
+              <td data-label="Target Hardware">12 GB+ RAM or GPU</td>
+              <td data-label="Speech">Whisper <code>small</code></td>
+              <td data-label="Local AI">Qwen 3.5 <code>4B</code></td>
+              <td data-label="Approx. Download">~3.9 GB</td>
+            </tr>
+            <tr>
+              <th scope="row">High</th>
+              <td data-label="Target Hardware">NVIDIA GPU (8 GB+ VRAM)</td>
+              <td data-label="Speech">Whisper <code>small</code></td>
+              <td data-label="Local AI">Qwen 3.5 <code>9B</code></td>
+              <td data-label="Approx. Download">~7.2 GB</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="verify" class="section">
+    <div class="wrap">
+      <div class="dl-card">
+        <div>
+          <h2 style="margin:0 0 10px;font-size:clamp(22px,3vw,30px);letter-spacing:-.02em">Download &amp; Verify v0.5.1</h2>
+          <p style="margin:0 0 18px;color:var(--ink-2)">
+            Extract <strong>ClipApp-portable.zip</strong> and launch <strong>ClipApp.exe</strong> on Windows 10 or 11 (64-bit). Because releases are currently unsigned, check the SHA256 hash below, then click <strong>More info → Run anyway</strong> if Windows SmartScreen prompts.
+          </p>
+          <div class="cta-row" style="margin-block-end:0">
+            <a class="btn btn-primary btn-lg" href="https://github.com/kartikksandhu/ClipApp/releases/latest" target="_blank" rel="noopener">Open Latest GitHub Release</a>
+            <a class="btn btn-lg" href="https://github.com/kartikksandhu/ClipApp#build-from-source" target="_blank" rel="noopener">Build from Source</a>
+          </div>
+        </div>
+
+        <div class="hash-box">
+          <div class="hash-row">
+            <span class="hash-label">PowerShell Verification (v0.5.1)</span>
+            <button type="button" class="copy-btn" id="btnCopyHash" aria-live="polite">Copy Command</button>
+          </div>
+          <pre id="hashCmd">Get-FileHash .\ClipApp-portable.zip -Algorithm SHA256
+# Expected: E01928A410C31A4E20B06325D9C73C9DC1197A0658A5E7694FACE0C446355466</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="faq" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>Frequently asked questions</h2>
+      </div>
+      <div class="faq-list">
+        <div class="faq-item">
+          <h3 class="faq-head">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-1">
+              <span>Why does Windows show “Windows protected your PC”?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+          </h3>
+          <div id="faq-1" class="faq-panel" hidden>
+            <p>ClipApp builds are currently unsigned. Verify the release zip with <code>Get-FileHash</code> against the published SHA256 checksum on the release page, then choose <strong>More info → Run anyway</strong> (or build directly from source).</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <h3 class="faq-head">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-2">
+              <span>Why does YouTube say “Access blocked” or Error 403 when connecting my channel?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+          </h3>
+          <div id="faq-2" class="faq-panel" hidden>
+            <p>In Google Cloud Console, your OAuth client must be created as <strong>Desktop app</strong> (not Web application), and your own Gmail address must be added under <strong>Audience → Test users</strong>. ClipApp includes an inline step-by-step guide inside Settings.</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <h3 class="faq-head">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-3">
+              <span>How do I get faster speech recognition or better Hindi/Hinglish captions?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+          </h3>
+          <div id="faq-3" class="faq-panel" hidden>
+            <p>If you have an NVIDIA GPU, install the optional ~600 MB CUDA 12 runtime pack inside <strong>Settings → Local Model Tier</strong>. For Hindi or Hinglish audio, switch the Whisper model in Settings to <code>medium</code> or <code>large-v3-turbo</code>.</p>
+          </div>
+        </div>
+
+        <div class="faq-item">
+          <h3 class="faq-head">
+            <button type="button" class="faq-trigger" aria-expanded="false" aria-controls="faq-4">
+              <span>How do I uninstall or remove downloaded models and cache?</span>
+              <span class="faq-icon" aria-hidden="true">+</span>
+            </button>
+          </h3>
+          <div id="faq-4" class="faq-panel" hidden>
+            <p>Open <strong>Settings → Delete Models &amp; Reset…</strong> to clear Whisper models, CUDA libs, cache, logs, and settings (and optionally ClipApp's Ollama models) while keeping your finished clips in <code>Videos\ClipApp</code> safe.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap foot-inner">
+    <span>ClipApp · Built by Kartik Sandhu · Local-first Windows video clipper</span>
+    <div class="foot-links">
+      <a href="https://github.com/kartikksandhu/ClipApp" target="_blank" rel="noopener">Repository</a>
+      <a href="https://github.com/kartikksandhu/ClipApp/releases/latest" target="_blank" rel="noopener">Releases</a>
+      <a href="https://github.com/kartikksandhu/ClipApp/issues" target="_blank" rel="noopener">Report a Bug</a>
+    </div>
+  </div>
+</footer>
+
+<script>
+(() => {
+  const tabs = [...document.querySelectorAll('.tablist [role="tab"]')];
+  const panels = new Map([
+    ['tab-studio', document.getElementById('panel-studio')],
+    ['tab-clips', document.getElementById('panel-clips')],
+    ['tab-transcript', document.getElementById('panel-transcript')],
+    ['tab-setup', document.getElementById('panel-setup')],
+  ]);
+
+  function activateTab(tab, moveFocus) {
+    for (const t of tabs) {
+      const sel = t === tab;
+      t.setAttribute('aria-selected', String(sel));
+      t.tabIndex = sel ? 0 : -1;
+      const p = panels.get(t.id);
+      if (p) p.hidden = !sel;
+    }
+    tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    if (moveFocus) tab.focus();
+  }
+
+  for (const t of tabs) {
+    t.tabIndex = t.getAttribute('aria-selected') === 'true' ? 0 : -1;
+    t.addEventListener('click', () => activateTab(t, false));
+    t.addEventListener('keydown', (e) => {
+      const idx = tabs.indexOf(t);
+      let next = null;
+      if (e.key === 'ArrowRight') next = tabs[(idx + 1) % tabs.length];
+      else if (e.key === 'ArrowLeft') next = tabs[(idx - 1 + tabs.length) % tabs.length];
+      else if (e.key === 'Home') next = tabs[0];
+      else if (e.key === 'End') next = tabs[tabs.length - 1];
+      if (next) {
+        e.preventDefault();
+        activateTab(next, true);
+      }
+    });
+  }
+
+  for (const btn of document.querySelectorAll('.faq-trigger')) {
+    btn.addEventListener('click', () => {
+      const expanded = btn.getAttribute('aria-expanded') === 'true';
+      const panel = document.getElementById(btn.getAttribute('aria-controls'));
+      btn.setAttribute('aria-expanded', String(!expanded));
+      if (panel) panel.hidden = expanded;
+      const icon = btn.querySelector('.faq-icon');
+      if (icon) icon.textContent = expanded ? '+' : '−';
+    });
+  }
+
+  const copyBtn = document.getElementById('btnCopyHash');
+  const hashCmd = document.getElementById('hashCmd');
+  if (copyBtn && hashCmd) {
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText('Get-FileHash .\\ClipApp-portable.zip -Algorithm SHA256');
+        copyBtn.textContent = 'Copied';
+      } catch {
+        copyBtn.textContent = 'Copy manually';
+      }
+      setTimeout(() => { copyBtn.textContent = 'Copy Command'; }, 1800);
+    });
+  }
+})();
+</script>
+</body>
+</html>
