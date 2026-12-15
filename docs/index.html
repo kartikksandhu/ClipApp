@@ -193,8 +193,9 @@ a{color:inherit}
   gap:clamp(24px,4vw,48px);align-items:center;
 }
 @media (max-width:920px){
-  .hero-grid{grid-template-columns:1fr}
+  .hero-grid{grid-template-columns:minmax(0,1fr)}
 }
+.hero-grid > *,.panel-grid > *,.pair-shots > *,.dl-card > *,.bento > *{min-inline-size:0}
 .eyebrow-pill{
   display:inline-flex;align-items:center;gap:8px;
   padding:5px 12px;border-radius:999px;
@@ -281,7 +282,7 @@ h1{
   gap:24px;align-items:center;
 }
 @media (max-width:860px){
-  .panel-grid{grid-template-columns:1fr}
+  .panel-grid{grid-template-columns:minmax(0,1fr)}
 }
 .shot-box{
   border-radius:var(--radius-md);overflow:hidden;
@@ -293,15 +294,15 @@ h1{
   margin:0;padding-inline-start:18px;color:var(--ink-2);
   display:grid;gap:8px;font-size:14px;
 }
-.pair-shots{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair-shots{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
 @media (max-width:600px){
-  .pair-shots{grid-template-columns:1fr}
+  .pair-shots{grid-template-columns:minmax(0,1fr)}
 }
 
 /* Feature Bento Grid */
 .bento{
   display:grid;
-  grid-template-columns:repeat(auto-fit,minmax(270px,1fr));
+  grid-template-columns:repeat(auto-fit,minmax(min(270px,100%),1fr));
   gap:16px;
 }
 .card{
@@ -365,14 +366,15 @@ td strong{color:var(--ink)}
   gap:24px;align-items:center;
 }
 @media (max-width:860px){
-  .dl-card{grid-template-columns:1fr}
+  .dl-card{grid-template-columns:minmax(0,1fr)}
 }
 .hash-box{
+  min-inline-size:0;max-inline-size:100%;
   background:var(--stage-bg);border:1px solid var(--sep-strong);
   border-radius:var(--radius-md);padding:14px 16px;
 }
 .hash-row{
-  display:flex;align-items:center;justify-content:space-between;gap:10px;
+  display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;
   margin-block-end:8px;
 }
 .hash-label{font-size:12px;font-weight:600;color:var(--ink-2)}
@@ -383,8 +385,8 @@ td strong{color:var(--ink)}
 }
 .copy-btn:hover{background:var(--surface-3)}
 pre{
-  margin:0;overflow-x:auto;font-family:var(--mono);font-size:12.5px;
-  line-height:1.5;color:var(--ink);
+  margin:0;max-inline-size:100%;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+  font-family:var(--mono);font-size:12.5px;line-height:1.5;color:var(--ink);
 }
 
 /* Accessible FAQ Accordion (heading outside button, never inside summary) */
@@ -404,11 +406,12 @@ pre{
 .faq-icon{flex:none;color:var(--ink-2);font-weight:400;font-size:18px;line-height:1}
 .faq-panel{padding:0 18px 16px;color:var(--ink-2);font-size:14.5px}
 .faq-panel p{margin:6px 0 0}
-.faq-panel code{font-family:var(--mono);font-size:13px;background:var(--surface-2);padding:2px 6px;border-radius:4px}
+.faq-panel code{font-family:var(--mono);font-size:13px;background:var(--surface-2);padding:2px 6px;border-radius:4px;overflow-wrap:anywhere}
 
 footer{
   border-block-start:1px solid var(--sep);
-  padding-block:28px 40px;color:var(--ink-2);font-size:13.5px;
+  padding-block:28px calc(44px + env(safe-area-inset-bottom,0px));
+  color:var(--ink-2);font-size:13.5px;
 }
 .foot-inner{
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;
