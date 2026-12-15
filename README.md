@@ -4,6 +4,8 @@
 
 # ClipApp
 
+[![Build Windows installer](https://github.com/kartikksandhu/ClipApp/actions/workflows/build.yml/badge.svg)](https://github.com/kartikksandhu/ClipApp/actions/workflows/build.yml)
+
 **Turn long videos into ready-to-post vertical clips — 100% locally on your PC.**
 
 Paste a YouTube or Kick link (or drop a local video file) and ClipApp finds the best moments, crops them to 9:16, burns in word-by-word captions and an opening hook, and writes YouTube-ready titles, descriptions, and tags.
